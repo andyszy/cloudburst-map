@@ -3,13 +3,18 @@ import * as T from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Basin } from "./basin";
 import { loadChannels, readChannels } from "./channels";
+import { createStorm } from "./storm";
 import "./pour.css";
 
 const span = 224;
 const n = span + 1;
 const half = span / 2;
 
-const size = 1024;
+// Keep an extra quarter-view on each side for panning while tiles arrive.
+const margin = 56;
+const atlasSpan = span + 2 * margin;
+const atlasN = atlasSpan + 1;
+const size = 1535;
 function prepare(map: CityMap) {
   Object.assign(map.getContainer().style, { width: `${size}px`, height: `${size}px` });
   map.resize();
@@ -54,21 +59,23 @@ async function sample(map: CityMap, channelsReady: () => boolean, signal: AbortS
     signal.addEventListener("abort", cancel);
     map.triggerRepaint();
   });
-  const bed = new Float32Array(n * n);
-  let low = Infinity, high = -Infinity;
-  const point = (x: number, y: number) => map.unproject([1 + x * (size - 2) / span, 1 + y * (size - 2) / span]);
+  const bed = new Float32Array(atlasN * atlasN);
+  const point = (x: number, y: number) => map.unproject([1 + x * (size - 2) / atlasSpan, 1 + y * (size - 2) / atlasSpan]);
+  let slice = performance.now();
   for (let i = 0; i < bed.length; i++) {
-    const h = map.queryTerrainElevation(point(i % n, Math.floor(i / n)), { exaggerated: false });
+    if (i % (8 * atlasN) === 0 && performance.now() - slice > 7) {
+      await new Promise(requestAnimationFrame);
+      signal.throwIfAborted();
+      slice = performance.now();
+    }
+    const h = map.queryTerrainElevation(point(i % atlasN, Math.floor(i / atlasN)), { exaggerated: false });
     if (h == null || !Number.isFinite(h)) throw new Error("No terrain here. Try a different map view.");
     bed[i] = h;
-    low = Math.min(low, h);
-    high = Math.max(high, h);
   }
-  const width = point(0, half).distanceTo(point(span, half));
-  const scale = Math.min(3 * span / width, 45 / Math.max(1, high - low));
-  const { streets, rivers, lakes } = readChannels(map, n, size);
+  const width = point(margin, atlasSpan / 2).distanceTo(point(margin + span, atlasSpan / 2));
+  const scale = 3 * span / width;
+  const { streets, rivers, lakes } = readChannels(map, atlasN, size);
   for (let i = 0; i < bed.length; i++) {
-    bed[i] = (bed[i] - low) * scale - 1.2 * rivers[i] - 0.45 * lakes[i];
     streets[i] *= 1 - Math.max(rivers[i], lakes[i]);
   }
   const print = new T.CanvasTexture(map.getCanvas());
@@ -81,11 +88,12 @@ async function sample(map: CityMap, channelsReady: () => boolean, signal: AbortS
           !["settlement_subdivision", "settlement", "peak"].includes(properties.class)) return [];
       const [lng, lat] = geometry.coordinates;
       const p = map.project([lng, lat]);
-      const x = (p.x - 1) * span / (size - 2), y = (p.y - 1) * span / (size - 2);
-      if (x < 0 || x > span || y < 0 || y > span) return [];
+      const x = (p.x - 1) * atlasSpan / (size - 2), y = (p.y - 1) * atlasSpan / (size - 2);
+      if (x < 0 || x > atlasSpan || y < 0 || y > atlasSpan) return [];
       return [{ name: String(properties.name), peak: properties.class === "peak", x, y, rank: Number(properties.symbolrank ?? 20) }];
     }).sort((a, b) => a.rank - b.rank);
-  return { bed, print, scale, streets, lakes, labels };
+  return { bed, print, scale, streets, lakes, rivers, labels,
+    center: mapboxgl.MercatorCoordinate.fromLngLat(map.getCenter()), zoom: map.getZoom() };
 }
 
 function paperEdge(bed: Float32Array) {
@@ -156,14 +164,17 @@ function liquid(print: T.Texture) {
 export async function createRelief(map: CityMap) {
   const channelsReady = prepare(map);
   let request = new AbortController();
-  let { bed, print, scale, streets, lakes, labels } = await sample(map, channelsReady, request.signal);
+  let atlas = await sample(map, channelsReady, request.signal);
+  const bed = new Float32Array(n * n);
+  const streets = new Float32Array(n * n);
+  const lakes = new Float32Array(n * n);
   const basin = new Basin(n, bed.slice(), lakes);
   const scene = new T.Scene();
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(2, devicePixelRatio));
   const canvas = renderer.domElement;
   canvas.className = "pour-stage";
-  canvas.setAttribute("aria-label", "Drag to pan, hold to pour, pinch or scroll to zoom, right-drag to turn.");
+  canvas.setAttribute("aria-label", "Hold to grow a cloud, release for rain. Pan with two fingers or drag, pinch to zoom, right-drag to turn.");
   document.body.append(canvas);
   const camera = new T.OrthographicCamera(-100, 100, 100, -100, 1, 1000);
   camera.position.set(95, 207, 292);
@@ -171,7 +182,7 @@ export async function createRelief(map: CityMap) {
   orbit.target.y = 6;
   orbit.mouseButtons.LEFT = T.MOUSE.PAN;
   orbit.mouseButtons.RIGHT = T.MOUSE.ROTATE;
-  orbit.touches.ONE = T.TOUCH.PAN;
+  orbit.touches.ONE = null;
   orbit.touches.TWO = T.TOUCH.DOLLY_PAN;
   orbit.screenSpacePanning = false;
   orbit.minZoom = 0.35;
@@ -195,11 +206,13 @@ export async function createRelief(map: CityMap) {
   const g = new T.PlaneGeometry(span, span, span, span).rotateX(-Math.PI / 2);
   for (let i = 0; i < bed.length; i++) g.attributes.position.setY(i, bed[i]);
   g.computeVertexNormals();
-  const ground = new T.Mesh(g, new T.MeshStandardMaterial({ map: print, roughness: 1 }));
+  const ground = new T.Mesh(g, new T.MeshStandardMaterial({ map: atlas.print, roughness: 1 }));
+  const storm = createStorm(scene, g);
   const surface = g.clone();
   const depth = new T.BufferAttribute(basin.water, 1);
   surface.setAttribute("depth", depth);
-  const pool = new T.Mesh(surface, liquid(print));
+  const pool = new T.Mesh(surface, liquid(atlas.print));
+  surface.setAttribute("uv", g.attributes.uv);
   const sun = new T.DirectionalLight(0xffeed0, 2.25);
   sun.position.set(-90, 115, -75);
   const edge = new T.Mesh(paperEdge(basin.bed), new T.MeshStandardMaterial({ color: 0xc59152, side: T.DoubleSide }));
@@ -210,26 +223,26 @@ export async function createRelief(map: CityMap) {
   halo.rotation.x = -Math.PI / 2;
   halo.visible = false;
   scene.add(halo);
-  const spray = new T.InstancedMesh(new T.SphereGeometry(0.44, 8, 6),
-    new T.MeshStandardMaterial({ color: 0x62edff, roughness: 0.12, metalness: 0.25 }), 64);
-  spray.frustumCulled = false;
-  scene.add(spray);
   const panel = document.createElement("section");
   panel.className = "pour-panel";
-  panel.innerHTML = `<p role="status">Drag to move · Hold to pour</p>
-    <div><label><input type="checkbox"> Street grooves</label><button>Clear</button></div>`;
+  panel.innerHTML = `<p role="status">Hold to grow a cloud · Release for rain</p>
+    <div role="group" aria-label="Streets"><span>Streets:</span>
+      <button data-street="overlay" aria-pressed="true">Overlay</button>
+      <button data-street="grooves" aria-pressed="false">Grooves</button>
+    </div>
+    <button data-clear>Clear</button>`;
   document.body.append(panel);
   const hint = panel.querySelector("p")!;
-  const clear = panel.querySelector("button")!;
+  const clear = panel.querySelector<HTMLButtonElement>("[data-clear]")!;
+  let continuous = false;
   let pointer: number | null = null;
   let keyboard = false;
   let wet = false;
   let strength = 0;
-  const grooves = panel.querySelector("input")!;
-  grooves.disabled = !streets.some(v => v > 0);
+  let grooves = false;
   function sculpt() {
     for (let i = 0; i < bed.length; i++) {
-      basin.bed[i] = bed[i] - (grooves.checked ? 0.68 * streets[i] : 0);
+      basin.bed[i] = bed[i] - (grooves ? 0.68 * streets[i] : 0);
       g.attributes.position.setY(i, basin.bed[i]);
     }
     g.attributes.position.needsUpdate = true;
@@ -239,7 +252,19 @@ export async function createRelief(map: CityMap) {
     edge.geometry = paperEdge(basin.bed);
     wet = true;
   }
-  grooves.onchange = sculpt;
+  const roadLayers = map.getStyle().layers.filter(layer =>
+    layer.type !== "symbol" && "source-layer" in layer && layer["source-layer"] === "road" &&
+    layer.source !== "relief-streets" && map.getLayoutProperty(layer.id, "visibility") !== "none");
+  const streetButtons = panel.querySelectorAll<HTMLButtonElement>("[data-street]");
+  for (const button of streetButtons) {
+    button.onclick = () => {
+      grooves = button.dataset.street === "grooves";
+      for (const other of streetButtons) other.setAttribute("aria-pressed", String(other === button));
+      for (const layer of roadLayers) map.setLayoutProperty(layer.id, "visibility", grooves ? "none" : "visible");
+      map.once("render", () => { if (!loading) atlas.print.needsUpdate = true; redraw = true; });
+      sculpt();
+    };
+  }
   const lettering = document.createElement("canvas");
   lettering.className = "relief-labels";
   document.body.append(lettering);
@@ -260,10 +285,12 @@ export async function createRelief(map: CityMap) {
     ink.strokeStyle = "rgba(255,248,219,.88)";
     const placed: { x: number; y: number; w: number; h: number }[] = [];
     const names = new Set<string>();
-    for (const label of labels) {
+    for (const label of atlas.labels) {
       if (names.has(label.name)) continue;
-      const h = basin.bed[Math.round(label.y) * n + Math.round(label.x)];
-      const p = new T.Vector3(label.x - half, h, label.y - half).project(camera);
+      const u = (label.x - originX) / stride, v = (label.y - originY) / stride;
+      if (u < 0 || v < 0 || u > span || v > span) continue;
+      const h = basin.bed[Math.round(v) * n + Math.round(u)];
+      const p = new T.Vector3(u - half, h, v - half).project(camera);
       const x = (p.x + 1) * innerWidth / 2, y = (1 - p.y) * innerHeight / 2;
       ink.fillStyle = label.peak ? "#493318" : "#256351";
       const text = label.peak ? `▲ ${label.name}` : label.name.toUpperCase();
@@ -284,59 +311,160 @@ export async function createRelief(map: CityMap) {
       names.add(label.name);
     }
   }
-  let center = mapboxgl.MercatorCoordinate.fromLngLat(map.getCenter());
-  let zoom = map.getZoom();
-  let timer = 0;
-  function cancelRefresh() {
-    clearTimeout(timer);
-    request.abort();
-    hint.textContent = "";
+  const cellAt = (z: number) => (size - 2) / (atlasSpan * 512 * 2 ** z);
+  let center = atlas.center, zoom = atlas.zoom;
+  let desired = center, desiredZoom = zoom;
+  let originX = margin, originY = margin, stride = 1;
+  let loading = false, failed = false, moving = false, navigation = false;
+  let lastFetch = 0;
+  const cuts = new Float32Array(n * n);
+  let lastScale = 0;
+  let updateHash = 0;
+  function saveView() {
+    const { lat, lng } = center.toLngLat().wrap();
+    history.replaceState(history.state, "", `#${zoom.toFixed(2)}/${lat.toFixed(6)}/${lng.toFixed(6)}`);
   }
+  function crop(dx = 0, dy = 0, spacing = 1) {
+    const cell = cellAt(atlas.zoom);
+    const ratio = cellAt(zoom) / cell;
+    originX = atlasSpan / 2 + (center.x - atlas.center.x) / cell - half * ratio;
+    originY = atlasSpan / 2 + (center.y - atlas.center.y) / cell - half * ratio;
+    stride = ratio;
+    let low = Infinity, high = -Infinity;
+    for (let i = 0; i < bed.length; i++) {
+      const x = T.MathUtils.clamp(originX + (i % n) * ratio, 0, atlasSpan - 0.0001);
+      const y = T.MathUtils.clamp(originY + Math.floor(i / n) * ratio, 0, atlasSpan - 0.0001);
+      const j = Math.floor(y) * atlasN + Math.floor(x);
+      const u = x - Math.floor(x), v = y - Math.floor(y);
+      const read = (a: Float32Array) =>
+        (1 - v) * ((1 - u) * a[j] + u * a[j + 1]) +
+        v * ((1 - u) * a[j + atlasN] + u * a[j + atlasN + 1]);
+      bed[i] = read(atlas.bed);
+      low = Math.min(low, bed[i]);
+      high = Math.max(high, bed[i]);
+      streets[i] = read(atlas.streets);
+      lakes[i] = read(atlas.lakes);
+      cuts[i] = 1.2 * read(atlas.rivers) + 0.45 * lakes[i];
+      g.attributes.uv.setXY(i, (1 + x * (size - 2) / atlasSpan) / size, 1 - (1 + y * (size - 2) / atlasSpan) / size);
+    }
+    // Normalize against the visible land only: a distant peak entering the
+    // prefetch margin must not make the entire visible landscape jump.
+    const vertical = Math.min(atlas.scale / ratio, 45 / Math.max(1, high - low));
+    for (let i = 0; i < bed.length; i++) bed[i] = (bed[i] - low) * vertical - cuts[i];
+    if (wet && lastScale) basin.reframe(dx, dy, spacing, vertical / lastScale);
+    lastScale = vertical;
+    g.attributes.uv.needsUpdate = true;
+    sculpt();
+    redraw = true;
+  }
+  crop();
   async function refresh(place?: [number, number]) {
-    cancelRefresh();
+    if (place) {
+      request.abort();
+      failed = false;
+      desired = mapboxgl.MercatorCoordinate.fromLngLat(place);
+      desiredZoom = 14.8;
+    }
     request = new AbortController();
     const { signal } = request;
-    const cell = (size - 2) / (span * 512 * 2 ** zoom);
-    const next = place ? mapboxgl.MercatorCoordinate.fromLngLat(place)
-      : new mapboxgl.MercatorCoordinate(center.x + orbit.target.x * cell,
-        T.MathUtils.clamp(center.y + orbit.target.z * cell, 0.001, 0.999));
-    const level = place ? 14.8 : T.MathUtils.clamp(zoom + Math.log2(camera.zoom), 10, 17);
-    const loading = setTimeout(() => { if (!signal.aborted) hint.textContent = "Loading terrain…"; }, 350);
+    loading = true;
+    lastFetch = performance.now();
+    const next = desired, level = desiredZoom;
     try {
       map.jumpTo({ center: next.toLngLat(), zoom: level });
       const patch = await sample(map, channelsReady, signal);
       if (signal.aborted) { patch.print.dispose(); return; }
-      basin.reframe((next.x - center.x) / cell, (next.y - center.y) / cell, 2 ** (zoom - level), patch.scale / scale);
-      center = next;
-      zoom = level;
-      print.dispose();
-      ({ bed, streets, print, scale, labels } = patch);
-      lakes.set(patch.lakes);
-      ground.material.map = pool.material.uniforms.paper.value = print;
-      grooves.disabled = !streets.some(v => v > 0);
-      sculpt();
+      atlas.print.dispose();
+      atlas = patch;
+      ground.material.map = pool.material.uniforms.paper.value = patch.print;
+      if (place) { storm.reset(); basin.clear(); }
+      advance(true);
+      hint.textContent = "";
+    } catch (error) {
+      if (!signal.aborted) {
+        failed = true;
+        hint.textContent = error instanceof Error ? error.message : "Terrain unavailable.";
+      }
+    } finally {
+      if (!signal.aborted) loading = false;
+    }
+  }
+  function advance(swap = false) {
+    const cell = cellAt(zoom);
+    if (navigation) {
+      navigation = false;
+      desired = new mapboxgl.MercatorCoordinate(desired.x + orbit.target.x * cell,
+        T.MathUtils.clamp(desired.y + orbit.target.z * cell, 0.001, 0.999));
+      desiredZoom = T.MathUtils.clamp(desiredZoom + Math.log2(camera.zoom), 10, 17);
       camera.position.sub(orbit.target);
       orbit.target.set(0, 6, 0);
       camera.position.add(orbit.target);
       camera.zoom = 1;
       camera.updateProjectionMatrix();
-      orbit.update();
-      redraw = true;
-      hint.textContent = "";
-    } catch (error) {
-      if (!signal.aborted) hint.textContent = error instanceof Error ? error.message : "Terrain unavailable.";
-    } finally {
-      clearTimeout(loading);
+      clearTimeout(updateHash);
+      updateHash = window.setTimeout(saveView, 200);
     }
-  }
-  function scheduleRefresh() {
-    if (Math.hypot(orbit.target.x, orbit.target.z) > 0.5 || Math.abs(camera.zoom - 1) > 0.001) {
-      clearTimeout(timer);
-      timer = window.setTimeout(() => refresh(), 220);
+    // Ease toward the last complete sample rather than showing unfilled cells.
+    const base = cellAt(atlas.zoom);
+    const level = T.MathUtils.clamp(desiredZoom, atlas.zoom - 0.52, atlas.zoom + 0.75);
+    const room = Math.max(0, atlasSpan * base / 2 - half * cellAt(level));
+    const bound = (wanted: number, current: number, middle: number) => {
+      const goal = T.MathUtils.clamp(wanted, middle - room, middle + room);
+      return Math.abs(current - goal) < 0.05 * cell || Math.abs(current - middle) > room
+        ? goal : T.MathUtils.lerp(current, goal, 0.43);
+    };
+    const x = bound(desired.x, center.x, atlas.center.x);
+    const y = bound(desired.y, center.y, atlas.center.y);
+    moving = x !== desired.x || y !== desired.y || level !== desiredZoom;
+    if (swap || x !== center.x || y !== center.y || zoom !== level) {
+      const dx = (x - center.x) / cell, dy = (y - center.y) / cell;
+      center = new mapboxgl.MercatorCoordinate(x, y);
+      zoom = level;
+      crop(dx, dy, cellAt(level) / cell);
+      if (swap) saveView();
     }
+    const traveled = Math.max(Math.abs(desired.x - atlas.center.x), Math.abs(desired.y - atlas.center.y)) / base;
+    const needsTiles = traveled > margin * .42 || Math.abs(desiredZoom - atlas.zoom) > .22;
+    if (needsTiles && !loading && !failed && performance.now() - lastFetch > 160) void refresh();
   }
-  orbit.addEventListener("start", cancelRefresh);
-  orbit.addEventListener("end", scheduleRefresh);
+  function navigate() {
+    failed = false;
+    hint.textContent = "";
+    navigation = true;
+  }
+  orbit.addEventListener("change", navigate);
+  // WebKit on macOS can report a trackpad pinch as a cumulative GestureEvent.
+  let nativeZoom = 0;
+  canvas.addEventListener("gesturestart", e => {
+    e.preventDefault();
+    release();
+    nativeZoom = 1;
+  });
+  canvas.addEventListener("gesturechange", e => {
+    if (!nativeZoom || !("scale" in e) || typeof e.scale !== "number") return;
+    e.preventDefault();
+    camera.zoom *= e.scale / nativeZoom;
+    nativeZoom = e.scale;
+    navigate();
+  });
+  canvas.addEventListener("gestureend", e => {
+    e.preventDefault();
+    nativeZoom = 0;
+  });
+  // Precision trackpads send smooth pixel deltas for two-finger drags and
+  // ctrl-wheel for pinches. Leave pinch and discrete mouse wheels to OrbitControls.
+  canvas.addEventListener("wheel", e => {
+    if (nativeZoom) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
+    if (e.ctrlKey || e.deltaMode !== 0 || (!e.deltaX && Math.abs(e.deltaY) >= 100)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    release();
+    orbit.pan(-e.deltaX, -e.deltaY);
+  }, { capture: true, passive: false });
   const ray = new T.Raycaster();
   function aim(e: PointerEvent) {
     ray.setFromCamera(new T.Vector2(2 * e.clientX / innerWidth - 1, 1 - 2 * e.clientY / innerHeight), camera);
@@ -346,8 +474,17 @@ export async function createRelief(map: CityMap) {
   }
   let press: PointerEvent | undefined;
   let hold = 0;
-  function release() {
+  function release(dump = false) {
+    if (continuous) storm.reset();
+    else if (pointer !== null || keyboard) {
+      if (dump && halo.visible) {
+        basin.burst(halo.position.x + half, halo.position.z + half, strength);
+        storm.release(performance.now());
+        wet = true;
+      } else storm.reset();
+    }
     clearTimeout(hold);
+    continuous = false;
     press = undefined;
     orbit.enablePan = true;
     canvas.classList.remove("raining");
@@ -357,9 +494,23 @@ export async function createRelief(map: CityMap) {
     strength = 0;
     halo.visible = false;
   }
-  clear.onclick = () => { release(); basin.clear(); wet = true; };
-  canvas.onpointerdown = e => {
+  canvas.tabIndex = 0;
+  clear.onclick = () => { release(); storm.reset(); basin.clear(); wet = true; };
+  canvas.addEventListener("pointerdown", e => {
     if (!e.isPrimary) { release(); return; }
+    // Capture before OrbitControls interprets Shift-drag as rotation.
+    if (e.shiftKey && e.button === 0) {
+      e.stopImmediatePropagation();
+      canvas.setPointerCapture(e.pointerId);
+      continuous = true;
+      pointer = e.pointerId;
+      canvas.classList.add("raining");
+      hint.textContent = "";
+      aim(e);
+    }
+  }, true);
+  canvas.onpointerdown = e => {
+    if (!e.isPrimary) return;
     if (e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey) return;
     press = e;
     hold = window.setTimeout(() => {
@@ -377,23 +528,25 @@ export async function createRelief(map: CityMap) {
       press = undefined;
     }
   };
-  canvas.onlostpointercapture = canvas.onpointercancel = canvas.onpointerup = release;
-  window.addEventListener("blur", release);
+  canvas.onpointerup = e => { if (e.pointerId === pointer || e.pointerId === press?.pointerId) release(true); };
+  canvas.onlostpointercapture = canvas.onpointercancel = () => release();
+  window.addEventListener("blur", () => release());
   window.addEventListener("keydown", e => {
-    if (e.code !== "Space" || e.target !== document.body) return;
+    if (e.code !== "Space" || (e.target !== document.body && e.target !== canvas)) return;
     e.preventDefault();
     keyboard = halo.visible = true;
     halo.position.set(0, basin.bed[half * n + half], 0);
   });
-  window.addEventListener("keyup", e => { if (e.code === "Space") release(); });
+  window.addEventListener("keyup", e => { if (e.code === "Space" && keyboard) release(true); });
 
-  const matrix = new T.Matrix4();
   let last = performance.now(), budget = 0;
   renderer.setAnimationLoop(now => {
+    if (navigation || moving) advance();
     budget += Math.min(0.08, (now - last) / 1000);
     last = now;
-    const pouring = (pointer !== null || keyboard) && halo.visible;
-    if (!wet && !pouring && !redraw) {
+    const active = (pointer !== null || keyboard) && halo.visible;
+    const pouring = active && continuous;
+    if (!wet && !active && !redraw && !storm.active) {
       budget = 0;
       return;
     }
@@ -403,8 +556,8 @@ export async function createRelief(map: CityMap) {
     if (pouring) wet = true;
     const update = wet && budget >= 1 / 90;
     while (budget >= 1 / 90) {
+      if (active) strength = Math.min(1, strength + 1 / (continuous ? 165 : 225));
       if (pouring) {
-        strength = Math.min(1, strength + 1 / 165);
         basin.pour(x + half, z + half, 0.14 + 0.86 * strength);
       }
       if (wet) basin.step();
@@ -420,21 +573,7 @@ export async function createRelief(map: CityMap) {
       surface.attributes.position.needsUpdate = depth.needsUpdate = true;
       surface.computeVertexNormals();
     }
-    spray.count = pouring ? Math.round(20 + 44 * strength) : 0;
-    if (pouring) {
-      const y = halo.position.y + basin.water[Math.round(z + half) * n + Math.round(x + half)];
-      for (let i = 0; i < spray.count; i++) {
-        const t = (i * 0.618 + now * 0.0026) % 1;
-        const a = i * 2.4 + Math.sin(13 * i);
-        const falling = i % 3 !== 0;
-        const r = falling ? (1 + 2 * strength) * (1 - t) : 6 * t;
-        const h = falling ? 30 * (1 - t * t) : 19 * t * (1 - t);
-        matrix.makeScale(0.95, falling ? 2.9 : 0.95, 0.95);
-        matrix.setPosition(x + r * Math.cos(a), y + h, z + r * Math.sin(a));
-        spray.setMatrixAt(i, matrix);
-      }
-      spray.instanceMatrix.needsUpdate = true;
-    }
+    storm.draw(now, halo.position, active, strength, pouring);
     pool.material.uniforms.time.value = now / 1000;
     renderer.render(scene, camera);
     if (namesChanged) drawNames();

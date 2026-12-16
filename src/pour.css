@@ -40,7 +40,7 @@ body.pour {
 }
 .pour-panel p { margin: 0 0 8px; font-size: 13px; }
 .pour-panel div {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   padding: 2px;
   border-radius: 99px;
@@ -57,13 +57,13 @@ body.pour {
   cursor: pointer;
   background: transparent;
 }
-.pour-panel button:hover { color: #fff; background: #14575b; }
-.pour-panel label {
-  padding: 7px 15px;
-  accent-color: #14575b;
+.pour-panel button[aria-pressed="true"] { color: #fff; background: #14575b; }
+.pour-panel span { padding: 0 7px 0 14px; font-size: 13px; }
+.pour-panel [data-clear] {
   pointer-events: auto;
-  cursor: pointer;
-  font-size: 13px;
-  white-space: nowrap;
+  background: #fffdf3ed;
+  margin-left: 4px;
 }
-.pour-panel input { vertical-align: -2px; }
+@media (max-width: 370px) {
+  .pour-panel button { padding: 10px 9px; }
+}

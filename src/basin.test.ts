@@ -1,6 +1,18 @@
 import { expect, it } from "vitest";
 import { Basin } from "./basin";
 
+it("dumps a wider, deeper pulse at full charge without wrapping across the edge", () => {
+  const b = new Basin(81, new Float32Array(81 ** 2));
+  b.burst(0, 40, 0.2);
+  const low = b.water[40 * 81];
+  expect(b.water[40 * 81 + 20]).toBe(0);
+  b.clear();
+  b.burst(0, 40, 1);
+  expect(b.water[40 * 81]).toBeGreaterThan(low);
+  expect(b.water[40 * 81 + 20]).toBeGreaterThan(0);
+  expect(b.water[40 * 81 + 80]).toBe(0);
+});
+
 it("keeps water on the same hill through a pan and zoom and leaves new land dry", () => {
   const b = new Basin(11, new Float32Array(121));
   b.water[5 * 11 + 7] = 1;

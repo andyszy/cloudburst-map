@@ -19,6 +19,17 @@ export class Basin {
     this.south.fill(0);
   }
 
+  burst(x: number, y: number, charge: number) {
+    const radius = 8 + 27 * charge;
+    const n = this.size;
+    for (let j = Math.max(0, Math.floor(y - radius)); j <= Math.min(n - 1, y + radius); j++) {
+      for (let i = Math.max(0, Math.floor(x - radius)); i <= Math.min(n - 1, x + radius); i++) {
+        const r2 = ((i - x) ** 2 + (j - y) ** 2) / (radius * radius);
+        if (r2 < 1) this.water[j * n + i] += (1.4 + 6 * charge) * (1 - r2) ** 2;
+      }
+    }
+  }
+
   // Resample the overlapping footprint, converting depth to the new cell scale.
   reframe(dx: number, dy: number, ratio: number, vertical: number) {
     const n = this.size, half = (n - 1) / 2;
