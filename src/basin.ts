@@ -26,6 +26,10 @@ export class Basin {
     this.limit = new Float32Array(size * size);
   }
 
+  rainAt(i: number) {
+    return this.water[i] + this.trickle[i] + this.retained[i];
+  }
+
   clear() {
     this.water.fill(0);
     this.turbulence.fill(0);
@@ -109,7 +113,7 @@ export class Basin {
     const n = this.size, half = (n - 1) / 2;
     const previous = this.water.slice();
     if (this.draining) {
-      for (let i = 0; i < previous.length; i++) previous[i] += this.trickle[i] + this.retained[i];
+      for (let i = 0; i < previous.length; i++) previous[i] = this.rainAt(i);
     }
     this.clear();
     for (let i = 0; i < previous.length; i++) {

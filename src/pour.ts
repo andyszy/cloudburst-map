@@ -516,8 +516,18 @@ export async function createRelief(map: CityMap) {
   const panel = document.createElement("section");
   panel.className = "pour-panel";
   panel.innerHTML = `<p role="status"></p>
-    <div class="elevation-key" role="group" aria-label="Elevation range">
-      <span></span><span></span>
+    <div class="map-keys">
+      <div class="rain-key" hidden>
+        <div role="meter" aria-label="Estimated rainwater remaining" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
+        <button aria-label="Drain rainwater" title="Drain rainwater">
+          <svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+            <path d="m3 3 8 8M3 11l8-8"/>
+          </svg>
+        </button>
+      </div>
+      <div class="elevation-key" role="group" aria-label="Elevation range">
+        <span></span><span></span>
+      </div>
     </div>
     <span class="rain-tip" aria-hidden="true"></span>
     <div class="throttle" hidden aria-hidden="true"><span></span></div>
@@ -541,24 +551,35 @@ export async function createRelief(map: CityMap) {
       <label>Streets <input type="checkbox" role="switch" checked data-streets></label>
       <label>Land use <input type="checkbox" role="switch" data-land-use aria-describedby="land-use-key"></label>
       <small id="land-use-key" hidden>Green: mapped woods. Darker gold: residential, commercial and industrial land. Not measured tree or building cover.</small>
-      <label>Elevation
-        <select data-units>
-          <option value="m">Meters</option>
-          <option value="ft">Feet</option>
-        </select>
-      </label>
-    </div>
-    <button data-sun disabled aria-label="Dry the landscape" title="Dry the landscape">
-      <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
-        <circle cx="12" cy="12" r="4.5"/>
-        <path d="M12 1v3m0 16v3M1 12h3m16 0h3M4.2 4.2l2.1 2.1m11.4 11.4 2.1 2.1m0-15.6-2.1 2.1M6.3 17.7l-2.1 2.1"/>
-      </svg>
-    </button>`;
+      <div class="unit-row">
+        <span id="unit-label">Elevation</span>
+        <button data-units popovertarget="unit-menu" aria-haspopup="menu" aria-labelledby="unit-label unit-value">
+          <span id="unit-value"></span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m6 9 6 6 6-6"/>
+          </svg>
+        </button>
+        <div id="unit-menu" popover role="menu" aria-labelledby="unit-label">
+          <button role="menuitemradio" tabindex="-1" value="m">Meters</button>
+          <button role="menuitemradio" tabindex="-1" value="ft">Feet</button>
+        </div>
+      </div>
+    </div>`;
   document.body.append(panel);
   const hint = panel.querySelector("p")!;
-  const units = panel.querySelector<HTMLSelectElement>("[data-units]")!;
+  const units = panel.querySelector<HTMLButtonElement>("[data-units]")!;
+  const unitValue = panel.querySelector<HTMLElement>("#unit-value")!;
+  const unitMenu = panel.querySelector<HTMLElement>("#unit-menu")!;
+  const options = Array.from(unitMenu.querySelectorAll("button"));
   const region = new Intl.Locale(navigator.language).maximize().region;
-  units.value = region === "US" || region === "LR" || region === "MM" ? "ft" : "m";
+  function selectUnits(value: string) {
+    units.value = value;
+    for (const option of options) {
+      option.setAttribute("aria-checked", String(option.value === value));
+      if (option.value === value) unitValue.textContent = option.textContent;
+    }
+  }
+  selectUnits(region === "US" || region === "LR" || region === "MM" ? "ft" : "m");
   const legend = panel.querySelector<HTMLElement>(".elevation-key")!;
   const endpoints = legend.querySelectorAll("span");
   const number = new Intl.NumberFormat(navigator.language, { maximumFractionDigits: 0 });
@@ -569,11 +590,78 @@ export async function createRelief(map: CityMap) {
     endpoints[0].textContent = number.format(minElevation * factor);
     endpoints[1].textContent = `${number.format(maxElevation * factor)} ${units.value}`;
   }
-  units.onchange = updateLegend;
+  function positionUnits() {
+    const rect = units.getBoundingClientRect();
+    unitMenu.style.right = `${innerWidth - rect.right}px`;
+    unitMenu.style.top = `${rect.top > unitMenu.offsetHeight + 8 ? rect.top - unitMenu.offsetHeight - 4 : rect.bottom + 4}px`;
+  }
+  unitMenu.ontoggle = () => {
+    if (unitMenu.matches(":popover-open")) {
+      positionUnits();
+      unitMenu.querySelector<HTMLButtonElement>('[aria-checked="true"]')!.focus();
+      window.addEventListener("resize", positionUnits);
+      units.closest("#settings")!.addEventListener("scroll", positionUnits);
+    } else {
+      window.removeEventListener("resize", positionUnits);
+      units.closest("#settings")!.removeEventListener("scroll", positionUnits);
+    }
+  };
+  units.onkeydown = e => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    unitMenu.showPopover();
+  };
+  unitMenu.onkeydown = e => {
+    if (e.key === "Tab") {
+      unitMenu.hidePopover();
+      units.focus();
+      return;
+    }
+    const index = options.findIndex(option => option === document.activeElement);
+    const next = e.key === "Home" ? 0 : e.key === "End" ? options.length - 1
+      : e.key === "ArrowDown" ? (index + 1) % options.length
+      : e.key === "ArrowUp" ? (index + options.length - 1) % options.length
+      : options.findIndex(option => option.textContent?.toLowerCase().startsWith(e.key.toLowerCase()));
+    if (next < 0) return;
+    e.preventDefault();
+    options[next].focus();
+  };
+  for (const option of options) option.onclick = () => {
+    selectUnits(option.value);
+    updateLegend();
+    unitMenu.hidePopover();
+    units.focus();
+  };
   const rainTip = panel.querySelector<HTMLElement>(".rain-tip")!;
   localize(rainTip);
   localize(canvas);
-  const sunshine = panel.querySelector<HTMLButtonElement>("[data-sun]")!;
+  const rainKey = panel.querySelector<HTMLElement>(".rain-key")!;
+  const meter = rainKey.querySelector<HTMLElement>('[role="meter"]')!;
+  const drain = rainKey.querySelector("button")!;
+  const volumeNumber = new Intl.NumberFormat(navigator.language, { maximumSignificantDigits: 3 });
+  const compactVolume = new Intl.NumberFormat(navigator.language, { notation: "compact", maximumSignificantDigits: 3 });
+  const cubicMetersPerAcreFoot = 43560 * .3048 ** 3;
+  let peakRain = 0;
+  function updateRainKey(volume: number) {
+    if (rainKey.hidden !== !volume) rainKey.hidden = !volume;
+    peakRain = volume ? Math.max(peakRain, volume) : 0;
+    if (!volume) return;
+    const imperial = units.value === "ft";
+    const amount = imperial ? volume / cubicMetersPerAcreFoot : volume;
+    const formatter = amount >= 1e6 ? compactVolume : volumeNumber;
+    const value = amount < .01 ? `<${volumeNumber.format(.01)}` : formatter.format(amount);
+    const label = `${value} ${imperial ? "ac-ft" : "m³"}`;
+    if (meter.textContent !== label) {
+      meter.textContent = label;
+      meter.ariaValueText = `${value} ${imperial ? "acre-feet" : "cubic meters"}`;
+      meter.title = `Simulated rainwater remaining: ${meter.ariaValueText}`;
+    }
+    const percent = Math.ceil(100 * (volume / peakRain));
+    if (meter.ariaValueNow !== String(percent)) {
+      meter.ariaValueNow = String(percent);
+      meter.style.setProperty("--remaining", `${percent}%`);
+    }
+  }
   let drying = 0;
   let continuous = false;
   let pointer: number | null = null;
@@ -759,6 +847,7 @@ export async function createRelief(map: CityMap) {
   let center = atlas.center, zoom = atlas.zoom;
   let desired = center, desiredZoom = zoom;
   let originX = margin, originY = margin, stride = 1;
+  let cellArea = 0;
   let loading = false, failed = false, moving = false, navigation = false;
   type Patch = typeof atlas;
   let reserve: Patch | undefined;
@@ -871,6 +960,7 @@ export async function createRelief(map: CityMap) {
       tint.setXYZ(i, shade.r, shade.g, shade.b);
     }
     tint.needsUpdate = true;
+    cellArea = (cellAt(zoom) / center.meterInMercatorCoordinateUnits()) ** 2;
     if (wet) basin.reframe(dx, dy, spacing, 1);
     permanent.needsUpdate = true;
     bathymetry.needsUpdate = true;
@@ -971,8 +1061,7 @@ export async function createRelief(map: CityMap) {
         vertical = 0;
         wet = false;
         drying = 0;
-        sunshine.classList.remove("shining");
-        sunshine.disabled = true;
+        updateRainKey(0);
         frameRelief();
         orbit.update();
       }
@@ -1117,6 +1206,7 @@ export async function createRelief(map: CityMap) {
     else if (pointer !== null || keyboard) {
       if (dump && halo.visible) {
         basin.burst(halo.position.x + half, halo.position.z + half, strength);
+        drying = 0;
         storm.release(performance.now());
         rainTip.classList.add("dismissed");
         wet = true;
@@ -1134,12 +1224,13 @@ export async function createRelief(map: CityMap) {
     halo.visible = false;
   }
   canvas.tabIndex = 0;
-  sunshine.onclick = () => {
+  drain.onclick = () => {
+    if (drying) return;
     release();
     soakTicks = 0;
     storm.reset();
     drying = reducedMotion.matches ? 1 : 144;
-    sunshine.classList.add("shining");
+    canvas.focus({ preventScroll: true });
     wet = true;
   };
   canvas.addEventListener("pointerdown", e => {
@@ -1284,10 +1375,7 @@ export async function createRelief(map: CityMap) {
     const namesChanged = redraw;
     redraw = false;
     const { x, z } = halo.position;
-    if ((active || soakTicks) && drying) {
-      drying = 0;
-      sunshine.classList.remove("shining");
-    }
+    if (active || soakTicks) drying = 0;
     if (pouring) rainTip.classList.add("dismissed");
     if (pouring || drying) wet = true;
     const update = surfaceDirty || (wet && budget >= 1 / 90);
@@ -1313,7 +1401,6 @@ export async function createRelief(map: CityMap) {
         if (!drying) {
           basin.clear();
           spray.reset();
-          sunshine.classList.remove("shining");
         }
       } else if (wet) basin.step();
       budget -= 1 / 90;
@@ -1321,15 +1408,18 @@ export async function createRelief(map: CityMap) {
     if (update) {
       surfaceDirty = false;
       wet = basin.draining;
+      let summedDepth = 0;
       for (let i = 0; i < bed.length; i++) {
         const d = basin.water[i];
+        summedDepth += basin.rainAt(i);
         // Restore the local waterline above the carved bed without adding runoff.
         surface.attributes.position.setY(i, basin.bed[i] + Math.max(cuts[i], d) + 0.012);
         if (d > 0.025 || basin.turbulence[i] > .01 || basin.spill[i] > .001) wet = true;
       }
       surface.attributes.position.needsUpdate = depth.needsUpdate = churn.needsUpdate = true;
       updateNormals(surface);
-      if (sunshine.disabled !== !wet) sunshine.disabled = !wet;
+      // Undo the current relief exaggeration before integrating depth over the grid.
+      updateRainKey(wet ? summedDepth / vertical * cellArea : 0);
     }
     if (soakTicks) storm.soak(now, soakRate * Math.min(1, soakTicks / fadeTicks));
     else storm.draw(now, halo.position, active, strength, pouring);

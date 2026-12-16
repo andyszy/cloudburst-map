@@ -18,6 +18,7 @@ it("leaves narrow downhill runoff after a burst without creating water", () => {
   const sum = (a: Float32Array) => a.reduce((s, v) => s + v, 0);
   b.step();
   expect(sum(b.trickle)).toBeGreaterThan(0);
+  expect(sum(b.water.map((_, i) => b.rainAt(i)))).toBeCloseTo(sum(flat.water), 4);
   expect(b.downhill[12*n+20]).toBe(13*n+20);
   expect(b.downhill[28*n+20]).toBe(28*n+20);
   b.rescaleDepth(.5);
@@ -25,6 +26,16 @@ it("leaves narrow downhill runoff after a burst without creating water", () => {
   b.reframe(0, 0, 1, 1);
   expect(sum(b.water)).toBeCloseTo(sum(flat.water) * .5, 4);
   expect(b.draining).toBe(false);
+});
+
+it("counts only simulated rain, even where mapped water receives it", () => {
+  const b = new Basin(3, new Float32Array(9), new Float32Array(9).fill(1));
+  expect(b.rainAt(4)).toBe(0);
+  b.soak(1);
+  b.step();
+  expect(b.rainAt(4)).toBeCloseTo(.77);
+  b.clear();
+  expect(b.rainAt(4)).toBe(0);
 });
 
 it("spills only at a draining edge and clears spray with the water", () => {
