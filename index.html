@@ -3,43 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta
-      name="description"
-      content="An urban topographic map showing elevation, neighborhoods, paths, streets, and peaks."
-    />
+    <title>Cloudburst Map</title>
+    <meta name="description" content="Grow a cloud over a place you know. Watch the rain find its way through streets and valleys." />
+    <meta property="og:title" content="Cloudburst Map" />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="Onion Map: an urban topo map by Andy Szybalski" />
-    <meta
-      property="og:description"
-      content="Shows topography, neighborhoods, and peaks, and deemphasizes streets."
-    />
-    <link rel="canonical" href="https://onionmap-rose.vercel.app/" />
-    <meta property="og:url" content="https://onionmap-rose.vercel.app/" />
-    <meta property="og:image" content="https://onionmap-rose.vercel.app/social-thumbnail.jpg" />
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Onion Map: an urban topo map" />
-    <meta
-      name="twitter:description"
-      content="Shows topography, neighborhoods, and peaks, and deemphasizes streets."
-    />
-    <meta name="twitter:image" content="https://onionmap-rose.vercel.app/social-thumbnail.jpg" />
-    <meta name="twitter:label1" content="by" />
-    <meta name="twitter:data1" content="Andy Szybalski" />
-    <meta name="twitter:site" content="@andyszy" />
-    <title>Onion Map</title>
+    <style>
+      html, body { height: 100%; margin: 0; overflow: hidden; background: #f6efde; color: #253b38; font: 14px system-ui; }
+      #map { position: absolute; width: 1535px; height: 1535px; visibility: hidden; }
+      #status { position: fixed; inset: 48% 0 auto; text-align: center; z-index: 5; pointer-events: none; }
+    </style>
   </head>
-  <body>
-    <main id="app">
-      <div id="map" aria-label="Interactive topographic map"></div>
-      <div
-        id="map-status"
-        class="om-status"
-        data-kind="loading"
-        role="status"
-        aria-live="polite"
-      >
-        Loading map…
-      </div>
+  <body class="pour">
+    <main aria-label="Cloudburst Map">
+      <div id="map"></div>
+      <div id="status" role="status">Casting the landscape…</div>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

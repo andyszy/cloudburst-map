@@ -2,8 +2,7 @@ body.pour {
   background: radial-gradient(ellipse at 47% 38%, #fff9e9, #ece1c9 70%, #d8ccb7);
   color: #253b38;
 }
-.pour .om-controls, .pour .mapboxgl-ctrl-group { display: none; }
-.pour .mapboxgl-ctrl-top-left { position: fixed; z-index: 6; }
+.pour .mapboxgl-ctrl-top-left { position: fixed; z-index: 6; visibility: visible; }
 .pour .mapboxgl-ctrl-geocoder { border-radius: 23px; background: #fffdf3; }
 .pour .mapboxgl-ctrl-geocoder--collapsed { min-width: 0; }
 .pour #map { overflow: visible; background: transparent; }
@@ -11,6 +10,7 @@ body.pour {
 .pour .mapboxgl-ctrl-bottom-left, .pour .mapboxgl-ctrl-bottom-right {
   position: fixed;
   z-index: 5;
+  visibility: visible;
 }
 .pour-stage {
   position: fixed;

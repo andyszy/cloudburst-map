@@ -177,7 +177,11 @@ export async function createRelief(map: CityMap) {
   canvas.setAttribute("aria-label", "Hold to grow a cloud, release for rain. Pan with two fingers or drag, pinch to zoom, right-drag to turn.");
   document.body.append(canvas);
   const camera = new T.OrthographicCamera(-100, 100, 100, -100, 1, 1000);
-  camera.position.set(95, 207, 292);
+  let portrait = innerWidth < innerHeight;
+  function frameRelief() {
+    camera.position.set(portrait ? 28 : 76, portrait ? 325 : 207, 292);
+  }
+  frameRelief();
   const orbit = new OrbitControls(camera, canvas);
   orbit.target.y = 6;
   orbit.mouseButtons.LEFT = T.MOUSE.PAN;
@@ -195,7 +199,12 @@ export async function createRelief(map: CityMap) {
   function resize() {
     redraw = true;
     const aspect = innerWidth / innerHeight;
-    const h = Math.max(146, 153 / aspect);
+    if (portrait !== (aspect < 1)) {
+      portrait = aspect < 1;
+      frameRelief();
+      orbit.update();
+    }
+    const h = Math.max(110, (portrait ? 127 : 141) / aspect);
     Object.assign(camera, { left: -h * aspect, right: h * aspect, top: h, bottom: -h });
     camera.updateProjectionMatrix();
     renderer.setSize(innerWidth, innerHeight);
