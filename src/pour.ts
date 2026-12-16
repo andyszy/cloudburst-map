@@ -84,13 +84,15 @@ async function sample(map: CityMap, channelsReady: () => boolean, signal: AbortS
   const labels = ["place_label", "natural_label"]
     .flatMap(sourceLayer => map.querySourceFeatures("relief-streets", { sourceLayer }))
     .flatMap(({ properties, geometry }) => {
-      if (geometry.type !== "Point" || !properties?.name ||
-          !["settlement_subdivision", "settlement", "peak"].includes(properties.class)) return [];
+      if (geometry.type !== "Point" || !properties?.name) return [];
+      const peak = properties.class === "peak" ||
+        (properties.class === "landform" && properties.maki === "mountain");
+      if (!peak && !["settlement_subdivision", "settlement"].includes(properties.class)) return [];
       const [lng, lat] = geometry.coordinates;
       const p = map.project([lng, lat]);
       const x = (p.x - 1) * atlasSpan / (size - 2), y = (p.y - 1) * atlasSpan / (size - 2);
       if (x < 0 || x > atlasSpan || y < 0 || y > atlasSpan) return [];
-      return [{ name: String(properties.name), peak: properties.class === "peak", x, y, rank: Number(properties.symbolrank ?? 20) }];
+      return [{ name: String(properties.name), peak, x, y, rank: Number(properties.symbolrank ?? properties.filterrank ?? 20) }];
     }).sort((a, b) => a.rank - b.rank);
   return { bed, print, scale, streets, lakes, rivers, labels,
     center: mapboxgl.MercatorCoordinate.fromLngLat(map.getCenter()), zoom: map.getZoom() };
@@ -241,9 +243,17 @@ export async function createRelief(map: CityMap) {
         <circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>
       </svg>
     </button>
-    <div id="settings" popover role="group" aria-label="Streets"><span>Streets:</span>
-      <button data-street="overlay" aria-pressed="true">Overlay</button>
-      <button data-street="grooves" aria-pressed="false">Grooves</button>
+    <div id="settings" popover role="group" aria-labelledby="settings-title">
+      <strong id="settings-title">Map settings</strong>
+      <label>Place labels <input type="checkbox" role="switch" checked data-places></label>
+      <label>Peak labels <input type="checkbox" role="switch" checked data-peaks></label>
+      <div class="streets" role="group" aria-label="Streets">
+        Streets
+        <div>
+          <button data-street="overlay" aria-pressed="true">Overlay</button>
+          <button data-street="grooves" aria-pressed="false">Grooves</button>
+        </div>
+      </div>
     </div>
     <button data-sun aria-label="Dry the landscape" title="Dry the landscape">
       <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
@@ -289,6 +299,9 @@ export async function createRelief(map: CityMap) {
   const lettering = document.createElement("canvas");
   lettering.className = "relief-labels";
   document.body.append(lettering);
+  const places = panel.querySelector<HTMLInputElement>("[data-places]")!;
+  const peaks = panel.querySelector<HTMLInputElement>("[data-peaks]")!;
+  places.onchange = peaks.onchange = () => { redraw = true; };
   const ink = lettering.getContext("2d")!;
   function drawNames() {
     const dpr = renderer.getPixelRatio();
@@ -307,6 +320,7 @@ export async function createRelief(map: CityMap) {
     const placed: { x: number; y: number; w: number; h: number }[] = [];
     const names = new Set<string>();
     for (const label of atlas.labels) {
+      if (!(label.peak ? peaks : places).checked) continue;
       if (names.has(label.name)) continue;
       const u = (label.x - originX) / stride, v = (label.y - originY) / stride;
       if (u < 0 || v < 0 || u > span || v > span) continue;
@@ -379,12 +393,12 @@ export async function createRelief(map: CityMap) {
     redraw = true;
   }
   crop();
-  async function refresh(place?: [number, number]) {
+  async function refresh(place?: [number, number], placeZoom = 14.8) {
     if (place) {
       request.abort();
       failed = false;
       desired = mapboxgl.MercatorCoordinate.fromLngLat(place);
-      desiredZoom = 14.8;
+      desiredZoom = placeZoom;
     }
     request = new AbortController();
     const { signal } = request;

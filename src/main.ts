@@ -6,6 +6,14 @@ import { createRelief } from "./pour";
 import { buildContourPresentationFromElevations } from "./terrain";
 
 const status = document.querySelector<HTMLElement>("#status")!;
+const destinations: [string, string, [number, number], number][] = [
+  ["Mānoa Valley", "Oʻahu, Hawaiʻi", [-157.808, 21.316], 13.5],
+  ["Milford Sound / Piopiotahi", "Fiordland, New Zealand", [167.895, -44.636], 12.5],
+  ["San Francisco", "California, USA", [-122.428, 37.792], 13.6],
+  ["La Paz", "Bolivia", [-68.128, -16.506], 13],
+  ["Porto", "Douro River, Portugal", [-8.614, 41.141], 14],
+  ["Mount Fuji", "Honshu, Japan", [138.727, 35.361], 11.8],
+];
 function report(error: unknown) {
   status.hidden = false;
   status.textContent = error instanceof Error ? error.message : "Could not load this landscape.";
@@ -49,8 +57,59 @@ async function start() {
     accessToken, marker: false, placeholder: "Find a place",
     enableEventLogging: false, flyTo: false,
   });
-  search.on("result", ({ result }) => goTo(result.center));
+  const gallery = document.querySelector<HTMLElement>("#gallery")!;
+  const galleryButton = document.querySelector<HTMLButtonElement>('[popovertarget="gallery"]')!;
+  const locate = document.querySelector<HTMLButtonElement>("#locate")!;
+  const message = document.querySelector<HTMLElement>("#travel-status")!;
+  let trip = 0;
+  async function visit(center: [number, number], zoom?: number) {
+    const id = ++trip;
+    locate.disabled = false;
+    message.textContent = "Casting the landscape…";
+    await goTo(center, zoom);
+    if (trip === id) message.textContent = "";
+  }
+  for (const [name, region, center, zoom] of destinations) {
+    const button = document.createElement("button");
+    const subtitle = document.createElement("small");
+    subtitle.textContent = region;
+    button.append(name, subtitle);
+    button.onclick = () => {
+      gallery.hidePopover();
+      search.clear();
+      galleryButton.focus();
+      void visit(center, zoom);
+    };
+    gallery.append(button);
+  }
+  locate.onclick = () => {
+    if (!navigator.geolocation) {
+      message.textContent = "Location unavailable. Try search instead.";
+      return;
+    }
+    const id = ++trip;
+    locate.disabled = true;
+    message.textContent = "Finding your location…";
+    navigator.geolocation.getCurrentPosition(({ coords }) => {
+      if (trip !== id) return;
+      search.clear();
+      void visit([coords.longitude, coords.latitude]);
+      locate.focus();
+    }, error => {
+      if (trip !== id) return;
+      locate.disabled = false;
+      message.textContent = error.code === error.PERMISSION_DENIED
+        ? "Location blocked. Allow access in your browser or use search."
+        : "Couldn’t find your location. Try again or use search.";
+    }, { timeout: 10000 });
+  };
+  search.on("result", ({ result }) => {
+    search.clear();
+    document.querySelector<HTMLInputElement>(".mapboxgl-ctrl-geocoder--input")?.blur();
+    void visit(result.center);
+  });
   map.addControl(search, "top-left");
+  document.querySelector<HTMLElement>(".destinations")!.hidden = false;
   status.hidden = true;
 }
 

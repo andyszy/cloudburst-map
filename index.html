@@ -16,6 +16,23 @@
   <body class="pour">
     <main aria-label="Cloudburst Map">
       <div id="map"></div>
+      <nav class="destinations" aria-label="Explore" hidden>
+        <button id="locate" aria-label="My location" title="My location">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/>
+            <path d="M12 1v3m0 16v3M1 12h3m16 0h3"/>
+          </svg>
+        </button>
+        <button popovertarget="gallery">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="4" width="20" height="16" rx="3"/>
+            <path d="m3 18 6-7 4 5 3-3 5 5"/><circle cx="16" cy="9" r="1"/>
+          </svg>
+          Gallery
+        </button>
+        <div id="gallery" popover aria-label="Gallery"></div>
+        <div id="travel-status" role="status"></div>
+      </nav>
       <div id="status" role="status">Casting the landscape…</div>
     </main>
     <script type="module" src="/src/main.ts"></script>

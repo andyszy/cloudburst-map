@@ -17,7 +17,9 @@ Three.js renders a square of the original map over Mapbox Terrain-DEM. The 225 Ã
 
 The visible relief moves inside a 337 Ã— 337 sample with a quarter-view of extra terrain on each side. Panning and pinching request fresh tiles during the gesture. If a gesture outruns the network, the view stays within loaded terrain until the next sample is ready.
 
-Tap the sun to evaporate the water. Starting another storm interrupts the dry-out.
+Choose a landscape from Gallery or tap My location for a one-time browser location request. Like other views, the map center appears in the URL; check it before sharing.
+
+Open Settings beside the sun to toggle place and peak labels independently or switch street styles. Tap the sun to evaporate the water. Starting another storm interrupts the dry-out.
 
 ## Commands
 
