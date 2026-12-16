@@ -47,6 +47,8 @@ The compass follows the tilt and rotation of the relief. Drag it horizontally or
 
 Try a burst over Māmalahoa in the Hanalei Valley gallery view. A fraction of hillside rain drains gradually through steep gullies, then joins the surface simulation. Moving water generates foam, spray and mist. Edge ribbons show runoff leaving the slab and mapped stream crossings with an estimated downstream direction.
 
+**Map settings → Land use** is an off-by-default experiment. Try Mānoa Valley and San Francisco in Gallery. Green marks mapped woods; a slightly darker shade of the base gold marks residential, commercial and industrial polygons. These [Streets v8 land-use classes](https://docs.mapbox.com/data/tilesets/reference/mapbox-streets-v8/#landuse) are not canopy percentages or impervious surface measurements. Coverage varies, polygons can overlap, and uncolored areas are not necessarily bare. From zoom 5, the overlay uses a separate Streets source capped at the travel view's tile level or zoom 12, whichever is lower. This keeps residential polygons consistent during pans without reducing road or terrain detail.
+
 ## Commands
 
 - `npm test` runs the contour and water simulation tests.

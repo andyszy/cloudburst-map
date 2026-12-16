@@ -118,7 +118,7 @@ function prepare(map: CityMap) {
       map.setPaintProperty(id, "line-opacity", 0.49);
     }
   }
-  return channelsReady;
+  return () => channelsReady() && (!map.getSource("relief-land-use") || map.isSourceLoaded("relief-land-use"));
 }
 
 function mapPrint(canvas: HTMLCanvasElement, image?: { pixels: Uint8Array<ArrayBuffer>; width: number; height: number }) {
@@ -537,6 +537,8 @@ export async function createRelief(map: CityMap) {
       <label>Peak labels <input type="checkbox" role="switch" checked data-peaks></label>
       <label>Water labels <input type="checkbox" role="switch" checked data-water></label>
       <label>Streets <input type="checkbox" role="switch" checked data-streets></label>
+      <label>Land use <input type="checkbox" role="switch" data-land-use aria-describedby="land-use-key"></label>
+      <small id="land-use-key" hidden>Green: mapped woods. Darker gold: residential, commercial and industrial land. Not measured tree or building cover.</small>
       <label>Elevation
         <select data-units>
           <option value="m">Meters</option>
@@ -616,6 +618,45 @@ export async function createRelief(map: CityMap) {
   const waterLabels = panel.querySelector<HTMLInputElement>("[data-water]")!;
   places.onchange = peaks.onchange = waterLabels.onchange = () => { redraw = true; };
   const streets = panel.querySelector<HTMLInputElement>("[data-streets]")!;
+  const landUse = panel.querySelector<HTMLInputElement>("[data-land-use]")!;
+  const landKey = panel.querySelector<HTMLElement>("#land-use-key")!;
+  let printRevision = 0, atlasRevision = 0;
+  landUse.onchange = () => {
+    landKey.hidden = !landUse.checked;
+    refreshPrint();
+  };
+  let landLevel: number | undefined;
+  function syncLandUse() {
+    // Streets drops residential polygons at z13. Pin both prints to the
+    // same source level, no finer than the wide travel view can request.
+    const level = landUse.checked && desiredZoom >= 5 ? Math.min(12, Math.floor(travelZoom())) : undefined;
+    if (level === landLevel) return;
+    if (landLevel !== undefined) {
+      map.removeLayer("relief-land-use");
+      map.removeSource("relief-land-use");
+    }
+    if (level !== undefined) {
+      map.addSource("relief-land-use", {
+        type: "vector", url: "mapbox://mapbox.mapbox-streets-v8", maxzoom: level,
+      });
+      const inkLayer = map.getStyle().layers.find(layer =>
+        layer.id === "contour lines" || ("source-layer" in layer &&
+          ["water", "waterway", "road"].includes(layer["source-layer"] ?? "")));
+      map.addLayer({
+        id: "relief-land-use", type: "fill", source: "relief-land-use", "source-layer": "landuse",
+        filter: ["in", "class", "wood", "residential", "commercial_area", "industrial"],
+        paint: {
+          "fill-color": ["match", ["get", "class"], "wood", "#58835a", getContourColor(0, -15)],
+          "fill-opacity": .32,
+          "fill-antialias": false,
+        },
+      }, inkLayer?.id);
+    }
+    landLevel = level;
+    if (reserve) disposePatch(reserve);
+    reserve = undefined;
+    printRevision++;
+  }
   const roadLayers = map.getStyle().layers.filter(layer =>
     layer.type !== "symbol" && "source-layer" in layer && layer["source-layer"] === "road" &&
     map.getLayoutProperty(layer.id, "visibility") !== "none");
@@ -624,13 +665,17 @@ export async function createRelief(map: CityMap) {
     for (const layer of roadLayers) {
       map.setLayoutProperty(layer.id, "visibility", streets.checked ? "visible" : "none");
     }
+    refreshPrint();
+  };
+  function refreshPrint() {
+    printRevision++;
     if (reserve) disposePatch(reserve);
     reserve = undefined;
     if (!visiting) {
       request.abort();
       void refresh();
     }
-  };
+  }
   const ink = lettering.getContext("2d")!;
   function drawNames() {
     const dpr = renderer.getPixelRatio();
@@ -843,10 +888,12 @@ export async function createRelief(map: CityMap) {
     patch.deck.dispose();
     patch.sheet.dispose();
   }
-  function usePatch(patch: Patch, wide: boolean) {
-    if (traveling && !wide && !visiting) reserve = atlas;
+  function usePatch(patch: Patch, wide: boolean, revision = printRevision) {
+    // Never recycle a travel patch printed before a settings change.
+    if (traveling && !wide && !visiting && atlasRevision === printRevision) reserve = atlas;
     else disposePatch(atlas);
     atlas = patch;
+    atlasRevision = revision;
     traveling = wide;
     pool.material.uniforms.channels.value = patch.channels;
     bridges.geometry = patch.deck;
@@ -878,6 +925,8 @@ export async function createRelief(map: CityMap) {
     const next = desired, level = wide ? travelZoom() : desiredZoom;
     try {
       map.jumpTo({ center: next.toLngLat(), zoom: level });
+      syncLandUse();
+      const revision = printRevision;
       const patch = await sample(map, channelsReady, signal);
       if (!place && !signal.aborted) {
         await uploadPrint(renderer, patch.print, signal);
@@ -894,7 +943,7 @@ export async function createRelief(map: CityMap) {
         disposePatch(patch);
         return;
       }
-      usePatch(patch, wide);
+      usePatch(patch, wide, revision);
       if (place) {
         release();
         center = desired = patch.center;
@@ -1182,7 +1231,8 @@ export async function createRelief(map: CityMap) {
     if (!loading && !failed) {
       const distance = distanceTo(atlas, desired);
       const room = coverage(atlas, desiredZoom);
-      if (!saveAfter && !moving && (traveling || Math.abs(desiredZoom - atlas.zoom) > .22)) void refresh();
+      if (atlasRevision !== printRevision ||
+          (!saveAfter && !moving && (traveling || Math.abs(desiredZoom - atlas.zoom) > .22))) void refresh();
       else if (distance > room * (traveling ? .35 : .75) || zoom !== desiredZoom) {
         void refresh(undefined, undefined, zoom === desiredZoom && now >= warmAfter);
       } else if (!traveling && now >= warmAfter && (!reserve ||
