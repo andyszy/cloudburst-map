@@ -5,6 +5,7 @@ export const craters: [string, number, number][] = [
   ["Kohelepelepe (Koko Crater)", -157.6884, 21.2858],
 ];
 
+const olympus = "ʻAwaʻawaloa (Mount Olympus)";
 const names = new Map([
   ["diamond head", craters[0][0]],
   ["diamond head crater", craters[0][0]],
@@ -15,6 +16,10 @@ const names = new Map([
   ["koko crater", craters[2][0]],
   ["kohelepelepe", craters[2][0]],
   ["rocky hill", "Puʻu o Mānoa (Rocky Hill)"],
+  ["mount olympus", olympus],
+  ["mt olympus", olympus],
+  ["mt. olympus", olympus],
+  ["awaawaloa", olympus],
   ["mount tantalus", "Puʻu ʻŌhiʻa (Tantalus)"],
   ["tantalus", "Puʻu ʻŌhiʻa (Tantalus)"],
   ["round top", "Puʻu ʻUalakaʻa (Round Top)"],
