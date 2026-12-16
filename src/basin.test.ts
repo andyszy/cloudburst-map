@@ -1,6 +1,18 @@
 import { expect, it } from "vitest";
 import { Basin } from "./basin";
 
+it("keeps water on the same hill through a pan and zoom and leaves new land dry", () => {
+  const b = new Basin(11, new Float32Array(121));
+  b.water[5 * 11 + 7] = 1;
+  b.reframe(1, 0, 0.5, 2);
+  expect(b.water[5 * 11 + 7]).toBe(2);
+  expect(b.water[5 * 11 + 6]).toBe(1);
+  b.reframe(2, 0, 1, 1);
+  expect(b.water[5 * 11 + 5]).toBe(2);
+  b.reframe(15, 0, 1, 1);
+  expect(b.water.every(d => d === 0)).toBe(true);
+});
+
 it("drains into mapped water regardless of absolute elevation", () => {
   const run = (height: number, lake: number) => {
     const b = new Basin(41, new Float32Array(41 ** 2).fill(height), new Float32Array(41 ** 2).fill(lake));

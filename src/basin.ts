@@ -19,6 +19,24 @@ export class Basin {
     this.south.fill(0);
   }
 
+  // Resample the overlapping footprint, converting depth to the new cell scale.
+  reframe(dx: number, dy: number, ratio: number, vertical: number) {
+    const n = this.size, half = (n - 1) / 2;
+    const previous = this.water.slice();
+    this.clear();
+    for (let i = 0; i < previous.length; i++) {
+      const x = half + dx + (i % n - half) * ratio;
+      const y = half + dy + (Math.floor(i / n) - half) * ratio;
+      if (x < 0 || y < 0 || x >= n - 1 || y >= n - 1) continue;
+      const j = Math.floor(y) * n + Math.floor(x);
+      const u = x % 1, v = y % 1;
+      this.water[i] = vertical * (
+        (1 - v) * ((1 - u) * previous[j] + u * previous[j + 1]) +
+        v * ((1 - u) * previous[j + n] + u * previous[j + n + 1])
+      );
+    }
+  }
+
   pour(x: number, y: number, strength = 1) {
     const n = this.size;
     for (let j = Math.max(0, Math.floor(y - 7)); j <= Math.min(n - 1, y + 7); j++) {

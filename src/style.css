@@ -25,20 +25,6 @@ body {
 	height: 100%;
 }
 
-.pour-here {
-	position: fixed;
-	z-index: 3;
-	top: 84px;
-	left: 50%;
-	transform: translateX(-50%);
-	border-radius: 32px;
-	background: #14575b;
-	color: white;
-	padding: 12px 24px;
-	text-decoration: none;
-	box-shadow: 0 4px 18px #43321633;
-}
-
 /* Bottom-left control cluster */
 .om-controls {
 	position: absolute;

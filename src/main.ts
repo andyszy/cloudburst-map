@@ -25,7 +25,7 @@ const CONTOUR_LAYER = "contour";
 const CONTOUR_LINE_LAYER = "contour lines";
 const CONTOUR_LABEL_LAYER = "contour-label";
 const experiment = new URLSearchParams(location.search).get("experiment");
-const pour = experiment === "pour";
+const pour = experiment === "pour" || experiment === "choose";
 const rainExperimentEnabled = experiment === "rain";
 
 const peakLayerNames = ["peaks-overpass", "peaks-mapbox"];
@@ -89,27 +89,14 @@ const map = new mapboxgl.Map({
   ...(pour && { interactive: false, preserveDrawingBuffer: true, projection: "mercator" as const, attributionControl: false }),
 });
 if (pour) map.addControl(new mapboxgl.AttributionControl({ compact: true }));
-if (experiment === "choose") {
-  const here = document.createElement("a");
-  here.className = "pour-here";
-  here.textContent = "Pour here";
-  const update = () => { here.href = `?experiment=pour${location.hash}`; };
-  update();
-  window.addEventListener("hashchange", update);
-  map.on("moveend", update);
-  here.addEventListener("click", update);
-  document.body.append(here);
-}
-
-map.addControl(
-  new MapboxGeocoder({
-    accessToken: token,
-    marker: false,
-    placeholder: "Search Onion Map",
-    enableEventLogging: false,
-  }),
-  "top-left",
-);
+const search = new MapboxGeocoder({
+  accessToken: token,
+  marker: false,
+  placeholder: pour ? "Find a place" : "Search Onion Map",
+  enableEventLogging: false,
+  ...(pour && { flyTo: false, collapsed: true }),
+});
+map.addControl(search, "top-left");
 map.addControl(new mapboxgl.NavigationControl(), "bottom-right");
 map.addControl(
   new mapboxgl.GeolocateControl({
@@ -143,7 +130,8 @@ map.on("load", async () => {
   if (pour) {
     try {
       const { createRelief } = await import("./pour");
-      await createRelief(map);
+      const goTo = await createRelief(map);
+      search.on("result", ({ result }) => goTo(result.center));
       hideStatus();
     } catch (error) {
       showStatus(error instanceof Error ? error.message : "Cannot load relief", true);

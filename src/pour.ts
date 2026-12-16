@@ -1,4 +1,4 @@
-import type { Map as CityMap } from "mapbox-gl";
+import mapboxgl, { type Map as CityMap } from "mapbox-gl";
 import * as T from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Basin } from "./basin";
@@ -9,36 +9,50 @@ const span = 224;
 const n = span + 1;
 const half = span / 2;
 
-async function sample(map: CityMap) {
-  const size = 1024;
+const size = 1024;
+function prepare(map: CityMap) {
   Object.assign(map.getContainer().style, { width: `${size}px`, height: `${size}px` });
   map.resize();
-  map.jumpTo({ bearing: 0, pitch: 0, zoom: T.MathUtils.clamp(map.getZoom(), 10, 16) });
+  map.jumpTo({ bearing: 0, pitch: 0, zoom: T.MathUtils.clamp(map.getZoom(), 10, 17) });
   map.addSource("relief", {
     type: "raster-dem", url: "mapbox://mapbox.mapbox-terrain-dem-v1", tileSize: 512, maxzoom: 14,
   });
   // Keep the printed map flat; only the Three mesh should displace it.
   map.setTerrain({ source: "relief", exaggeration: 0.001 });
   const channelsReady = loadChannels(map);
+  for (const layer of map.getStyle().layers) {
+    if (layer.type === "symbol") map.setLayoutProperty(layer.id, "visibility", "none");
+  }
   for (const id of ["road-simple copy", "bridge-simple"]) {
     if (map.getLayer(id)) {
       map.setPaintProperty(id, "line-color", "#784322");
       map.setPaintProperty(id, "line-opacity", 0.49);
     }
   }
+  return channelsReady;
+}
+
+async function sample(map: CityMap, channelsReady: () => boolean, signal: AbortSignal) {
   await new Promise<void>((resolve, reject) => {
+    const cleanup = () => {
+      map.off("render", ready);
+      clearTimeout(timer);
+      signal.removeEventListener("abort", cancel);
+    };
+    const cancel = () => { cleanup(); reject(signal.reason); };
     const ready = () => {
       if (!map.isSourceLoaded("relief") || !channelsReady() ||
         map.queryTerrainElevation(map.getCenter(), { exaggerated: false }) == null) return;
-      map.off("render", ready);
-      clearTimeout(timer);
+      cleanup();
       resolve();
     };
     const timer = setTimeout(() => {
-      map.off("render", ready);
+      cleanup();
       reject(new Error("Terrain timed out. Reload to try again."));
     }, 30000);
     map.on("render", ready);
+    signal.addEventListener("abort", cancel);
+    map.triggerRepaint();
   });
   const bed = new Float32Array(n * n);
   let low = Infinity, high = -Infinity;
@@ -60,7 +74,18 @@ async function sample(map: CityMap) {
   const print = new T.CanvasTexture(map.getCanvas());
   print.colorSpace = T.SRGBColorSpace;
   print.anisotropy = 8;
-  return { bed, print, width, streets, lakes };
+  const labels = ["place_label", "natural_label"]
+    .flatMap(sourceLayer => map.querySourceFeatures("relief-streets", { sourceLayer }))
+    .flatMap(({ properties, geometry }) => {
+      if (geometry.type !== "Point" || !properties?.name ||
+          !["settlement_subdivision", "settlement", "peak"].includes(properties.class)) return [];
+      const [lng, lat] = geometry.coordinates;
+      const p = map.project([lng, lat]);
+      const x = (p.x - 1) * span / (size - 2), y = (p.y - 1) * span / (size - 2);
+      if (x < 0 || x > span || y < 0 || y > span) return [];
+      return [{ name: String(properties.name), peak: properties.class === "peak", x, y, rank: Number(properties.symbolrank ?? 20) }];
+    }).sort((a, b) => a.rank - b.rank);
+  return { bed, print, scale, streets, lakes, labels };
 }
 
 function paperEdge(bed: Float32Array) {
@@ -129,30 +154,30 @@ function liquid(print: T.Texture) {
 }
 
 export async function createRelief(map: CityMap) {
-  const back = document.createElement("a");
-  back.href = "?experiment=choose" + location.hash;
-  back.className = "pour-back";
-  back.textContent = "← Change place";
-  document.body.append(back);
-  const { bed, print, width, streets, lakes } = await sample(map);
+  const channelsReady = prepare(map);
+  let request = new AbortController();
+  let { bed, print, scale, streets, lakes, labels } = await sample(map, channelsReady, request.signal);
   const basin = new Basin(n, bed.slice(), lakes);
   const scene = new T.Scene();
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(2, devicePixelRatio));
   const canvas = renderer.domElement;
   canvas.className = "pour-stage";
-  canvas.setAttribute("aria-label", "Terrain relief. Hold to pour water, or choose Turn to rotate.");
+  canvas.setAttribute("aria-label", "Drag to pan, hold to pour, pinch or scroll to zoom, right-drag to turn.");
   document.body.append(canvas);
   const camera = new T.OrthographicCamera(-100, 100, 100, -100, 1, 1000);
   camera.position.set(95, 207, 292);
   const orbit = new OrbitControls(camera, canvas);
   orbit.target.y = 6;
-  orbit.enablePan = false;
-  orbit.minZoom = 0.7;
+  orbit.mouseButtons.LEFT = T.MOUSE.PAN;
+  orbit.mouseButtons.RIGHT = T.MOUSE.ROTATE;
+  orbit.touches.ONE = T.TOUCH.PAN;
+  orbit.touches.TWO = T.TOUCH.DOLLY_PAN;
+  orbit.screenSpacePanning = false;
+  orbit.minZoom = 0.35;
   orbit.maxZoom = 4;
   orbit.minPolarAngle = 0.1;
   orbit.maxPolarAngle = 1.35;
-  orbit.enableRotate = false;
   orbit.update();
   let redraw = true;
   orbit.addEventListener("change", () => { redraw = true; });
@@ -191,30 +216,127 @@ export async function createRelief(map: CityMap) {
   scene.add(spray);
   const panel = document.createElement("section");
   panel.className = "pour-panel";
-  panel.innerHTML = `<h1>Cloudburst</h1>
-    <p>Hold to pour. The longer you hold, the harder it rains.</p>
-    <div><button aria-pressed="true">Pour</button><button aria-pressed="false">Turn</button><button>Clear</button></div>
-    <label><input type="checkbox"> Street grooves</label>
-    <small>${(width / 1000).toFixed(1)} km across · mapped waterways · simulated flow</small>`;
+  panel.innerHTML = `<p role="status">Drag to move · Hold to pour</p>
+    <div><label><input type="checkbox"> Street grooves</label><button>Clear</button></div>`;
   document.body.append(panel);
-  const [pour, turn, clear] = panel.querySelectorAll("button");
+  const hint = panel.querySelector("p")!;
+  const clear = panel.querySelector("button")!;
   let pointer: number | null = null;
   let keyboard = false;
   let wet = false;
   let strength = 0;
   const grooves = panel.querySelector("input")!;
   grooves.disabled = !streets.some(v => v > 0);
-  grooves.onchange = () => {
+  function sculpt() {
     for (let i = 0; i < bed.length; i++) {
       basin.bed[i] = bed[i] - (grooves.checked ? 0.68 * streets[i] : 0);
       g.attributes.position.setY(i, basin.bed[i]);
     }
     g.attributes.position.needsUpdate = true;
     g.computeVertexNormals();
+    g.computeBoundingSphere();
     edge.geometry.dispose();
     edge.geometry = paperEdge(basin.bed);
     wet = true;
-  };
+  }
+  grooves.onchange = sculpt;
+  const lettering = document.createElement("canvas");
+  lettering.className = "relief-labels";
+  document.body.append(lettering);
+  const ink = lettering.getContext("2d")!;
+  function drawNames() {
+    const dpr = renderer.getPixelRatio();
+    if (lettering.width !== canvas.width || lettering.height !== canvas.height) {
+      lettering.width = canvas.width;
+      lettering.height = canvas.height;
+    }
+    ink.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ink.clearRect(0, 0, innerWidth, innerHeight);
+    ink.textAlign = "center";
+    ink.font = "600 11px system-ui";
+    ink.letterSpacing = "1.1px";
+    ink.lineJoin = "round";
+    ink.lineWidth = 3;
+    ink.strokeStyle = "rgba(255,248,219,.88)";
+    const placed: { x: number; y: number; w: number; h: number }[] = [];
+    const names = new Set<string>();
+    for (const label of labels) {
+      if (names.has(label.name)) continue;
+      const h = basin.bed[Math.round(label.y) * n + Math.round(label.x)];
+      const p = new T.Vector3(label.x - half, h, label.y - half).project(camera);
+      const x = (p.x + 1) * innerWidth / 2, y = (1 - p.y) * innerHeight / 2;
+      ink.fillStyle = label.peak ? "#493318" : "#256351";
+      const text = label.peak ? `▲ ${label.name}` : label.name.toUpperCase();
+      const split = label.peak ? -1 : text.indexOf(" ");
+      const lines = text.length > 10 && split > 0 ? [text.slice(0, split), text.slice(split + 1)] : [text];
+      const w = Math.max(...lines.map(line => ink.measureText(line).width)) / 2 + 5;
+      const height = lines.length * 7;
+      if (x < w || x > innerWidth - w || y < 42 || y > innerHeight - 80) continue;
+      const baseline = [y, y + 10, y - 10].find(row =>
+        !placed.some(b => Math.abs(x - b.x) < w + b.w && Math.abs(row - b.y) < height + b.h + 3));
+      if (baseline === undefined) continue;
+      lines.forEach((line, i) => {
+        const row = baseline - height + 10 + 13 * i;
+        ink.strokeText(line, x, row);
+        ink.fillText(line, x, row);
+      });
+      placed.push({ x, y: baseline, w, h: height });
+      names.add(label.name);
+    }
+  }
+  let center = mapboxgl.MercatorCoordinate.fromLngLat(map.getCenter());
+  let zoom = map.getZoom();
+  let timer = 0;
+  function cancelRefresh() {
+    clearTimeout(timer);
+    request.abort();
+    hint.textContent = "";
+  }
+  async function refresh(place?: [number, number]) {
+    cancelRefresh();
+    request = new AbortController();
+    const { signal } = request;
+    const cell = (size - 2) / (span * 512 * 2 ** zoom);
+    const next = place ? mapboxgl.MercatorCoordinate.fromLngLat(place)
+      : new mapboxgl.MercatorCoordinate(center.x + orbit.target.x * cell,
+        T.MathUtils.clamp(center.y + orbit.target.z * cell, 0.001, 0.999));
+    const level = place ? 14.8 : T.MathUtils.clamp(zoom + Math.log2(camera.zoom), 10, 17);
+    const loading = setTimeout(() => { if (!signal.aborted) hint.textContent = "Loading terrain…"; }, 350);
+    try {
+      map.jumpTo({ center: next.toLngLat(), zoom: level });
+      const patch = await sample(map, channelsReady, signal);
+      if (signal.aborted) { patch.print.dispose(); return; }
+      basin.reframe((next.x - center.x) / cell, (next.y - center.y) / cell, 2 ** (zoom - level), patch.scale / scale);
+      center = next;
+      zoom = level;
+      print.dispose();
+      ({ bed, streets, print, scale, labels } = patch);
+      lakes.set(patch.lakes);
+      ground.material.map = pool.material.uniforms.paper.value = print;
+      grooves.disabled = !streets.some(v => v > 0);
+      sculpt();
+      camera.position.sub(orbit.target);
+      orbit.target.set(0, 6, 0);
+      camera.position.add(orbit.target);
+      camera.zoom = 1;
+      camera.updateProjectionMatrix();
+      orbit.update();
+      redraw = true;
+      hint.textContent = "";
+    } catch (error) {
+      if (!signal.aborted) hint.textContent = error instanceof Error ? error.message : "Terrain unavailable.";
+    } finally {
+      clearTimeout(loading);
+    }
+  }
+  function scheduleRefresh() {
+    if (Math.hypot(orbit.target.x, orbit.target.z) > 0.5 || Math.abs(camera.zoom - 1) > 0.001) {
+      clearTimeout(timer);
+      timer = window.setTimeout(() => refresh(), 220);
+    }
+  }
+  orbit.addEventListener("start", cancelRefresh);
+  orbit.addEventListener("end", scheduleRefresh);
   const ray = new T.Raycaster();
   function aim(e: PointerEvent) {
     ray.setFromCamera(new T.Vector2(2 * e.clientX / innerWidth - 1, 1 - 2 * e.clientY / innerHeight), camera);
@@ -222,42 +344,43 @@ export async function createRelief(map: CityMap) {
     halo.visible = !!hit;
     if (hit) halo.position.copy(hit.point);
   }
+  let press: PointerEvent | undefined;
+  let hold = 0;
   function release() {
+    clearTimeout(hold);
+    press = undefined;
+    orbit.enablePan = true;
+    canvas.classList.remove("raining");
     redraw = true;
     pointer = null;
     keyboard = false;
     strength = 0;
     halo.visible = false;
   }
-  function mode(rotate: boolean) {
-    release();
-    orbit.enableRotate = rotate;
-    pour.setAttribute("aria-pressed", String(!rotate));
-    turn.setAttribute("aria-pressed", String(rotate));
-    canvas.style.cursor = rotate ? "grab" : "crosshair";
-    panel.querySelector("p")!.textContent = rotate
-      ? "Drag to turn the landscape. Pinch or scroll to zoom."
-      : "Hold to pour. The longer you hold, the harder it rains.";
-  }
-  turn.onclick = () => mode(true);
-  pour.onclick = () => mode(false);
   clear.onclick = () => { release(); basin.clear(); wet = true; };
   canvas.onpointerdown = e => {
     if (!e.isPrimary) { release(); return; }
-    if (orbit.enableRotate || e.button !== 0) return;
-    pointer = e.pointerId;
-    canvas.setPointerCapture(pointer);
-    aim(e);
-    if (halo.visible) {
-      basin.pour(halo.position.x + half, halo.position.z + half, 0.45);
-      wet = true;
+    if (e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey) return;
+    press = e;
+    hold = window.setTimeout(() => {
+      aim(e);
+      if (!halo.visible) return;
+      orbit.enablePan = false;
+      canvas.classList.add("raining");
+      pointer = e.pointerId;
+    }, 260);
+  };
+  canvas.onpointermove = e => {
+    if (pointer === e.pointerId) aim(e);
+    else if (press && Math.hypot(e.clientX - press.clientX, e.clientY - press.clientY) > 6) {
+      clearTimeout(hold);
+      press = undefined;
     }
   };
-  canvas.onpointermove = e => { if (pointer === e.pointerId) aim(e); };
   canvas.onlostpointercapture = canvas.onpointercancel = canvas.onpointerup = release;
   window.addEventListener("blur", release);
   window.addEventListener("keydown", e => {
-    if (e.code !== "Space" || e.target !== document.body || orbit.enableRotate) return;
+    if (e.code !== "Space" || e.target !== document.body) return;
     e.preventDefault();
     keyboard = halo.visible = true;
     halo.position.set(0, basin.bed[half * n + half], 0);
@@ -274,6 +397,7 @@ export async function createRelief(map: CityMap) {
       budget = 0;
       return;
     }
+    const namesChanged = redraw;
     redraw = false;
     const { x, z } = halo.position;
     if (pouring) wet = true;
@@ -313,5 +437,7 @@ export async function createRelief(map: CityMap) {
     }
     pool.material.uniforms.time.value = now / 1000;
     renderer.render(scene, camera);
+    if (namesChanged) drawNames();
   });
+  return refresh;
 }

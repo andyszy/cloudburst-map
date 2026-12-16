@@ -17,7 +17,7 @@ Add `?experiment=peel` to make street ink more prominent. Hold the peel button t
 
 ### Cloudburst
 
-Open [Change place](https://onionmap-rose.vercel.app/?experiment=choose) and choose **Pour here**, or use `?experiment=pour` with a map hash. Hold and drag to pour (Space pours at center), **Turn** to orbit, and pinch or scroll to zoom. Toggle **Street grooves** to cut roads into the model without resetting the water.
+Open [the relief](https://onionmap-rose.vercel.app/?experiment=pour) or use `?experiment=pour` with a map hash. Drag to pan, pinch or scroll to zoom, right-drag to orbit, or search for another place. Hold briefly and sweep to pour (Space pours at center). Toggle **Street grooves** to cut roads into the model without resetting the water. Navigation resamples the overlapping water depths; water outside the new patch is discarded.
 
 Three.js renders a square of the original map over Mapbox Terrain-DEM. The 225 × 225 model uses persistent edge flows driven by differences in surface height. Mapbox Streets v8 waterways lower the bed; mapped water polygons receive runoff at local elevation. Grooves exclude tagged bridges and tunnels. The edges drain freely. Heights, incision depths, flow rates and time are artistic exaggerations, not surveyed drainage, underground pipes or a flood forecast.
 
