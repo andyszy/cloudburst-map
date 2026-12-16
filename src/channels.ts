@@ -1,4 +1,5 @@
 import type { Map as CityMap } from "mapbox-gl";
+import { riverCurrents } from "./currents";
 
 const source = "relief-streets";
 const layers = ["waterway", "water"] as const;
@@ -103,6 +104,7 @@ export function channelProjector(lng: number, lat: number, zoom: number, n: numb
 
 export function readChannels(input: ReturnType<typeof channelInput>, n: number, size: number, bed: Float32Array, meters: number) {
   const bridges: { x: number; z: number }[][] = [];
+  const reaches: { x: number; z: number }[][] = [];
   const canvas = canvasAt(n);
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) throw new Error("Could not rasterize waterways.");
@@ -124,11 +126,13 @@ export function readChannels(input: ReturnType<typeof channelInput>, n: number, 
       else ctx.lineTo(x, y);
     }
   };
-  const drawStream = (points: number[][], river: boolean) => {
+  const drawStream = (points: number[][], kind: string) => {
+    const river = kind === "river";
+    const line = points.map(project);
+    if (river || kind === "stream") reaches.push(line);
     area ??= catchment(bed, n);
-    let a = project(points[0]);
-    for (let k = 1; k < points.length; k++) {
-      const b = project(points[k]);
+    for (let k = 1; k < line.length; k++) {
+      const a = line[k - 1], b = line[k];
       const steps = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 2);
       for (let s = 0; s < steps; s++) {
         const dx = (b.x - a.x) / steps, dz = (b.z - a.z) / steps;
@@ -150,7 +154,6 @@ export function readChannels(input: ReturnType<typeof channelInput>, n: number, 
         ink.lineTo(1+(x+dx)/scale, 1+(z+dz)/scale);
         ink.stroke();
       }
-      a = b;
     }
   };
   for (const g of input.roads) {
@@ -164,8 +167,8 @@ export function readChannels(input: ReturnType<typeof channelInput>, n: number, 
       const minor = layer === "waterway" && !river;
       if (minor && !detail) continue;
       if (layer === "waterway") {
-        if (g.type === "LineString") drawStream(g.coordinates, river);
-        if (g.type === "MultiLineString") for (const line of g.coordinates) drawStream(line, river);
+        if (g.type === "LineString") drawStream(g.coordinates, kind);
+        if (g.type === "MultiLineString") for (const line of g.coordinates) drawStream(line, kind);
       }
       ctx.beginPath();
       if (g.type === "LineString") path(g.coordinates);
@@ -191,5 +194,6 @@ export function readChannels(input: ReturnType<typeof channelInput>, n: number, 
     const pixels = ink.getImageData(0, 0, size, size).data;
     for (let i = 0; i < alpha.length; i++) alpha[i] = pixels[i * 4 + 3];
   }
-  return { rivers, lakes, offshore: shoreDistance(lakes, n), bridges, streams: alpha };
+  const currents = riverCurrents(reaches, bed, n, meters);
+  return { rivers, lakes, offshore: shoreDistance(lakes, n), bridges, streams: alpha, currents };
 }

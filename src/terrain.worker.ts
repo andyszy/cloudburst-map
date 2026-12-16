@@ -4,6 +4,7 @@ self.onmessage = ({ data }: MessageEvent<PatchInput>) => {
   const patch = preparePatch(data);
   const { bed, rivers, lakes, offshore, head, brink, vertices, streams } = patch;
   const transfer = [bed.buffer, rivers.buffer, lakes.buffer, offshore.buffer, vertices.buffer, streams.buffer];
+  transfer.push(patch.currents.x.buffer, patch.currents.z.buffer, patch.currents.rapids.buffer);
   if (patch.image) transfer.push(patch.image.pixels.buffer);
   if (head) transfer.push(head.buffer);
   if (brink) transfer.push(brink.buffer);

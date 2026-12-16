@@ -23,6 +23,8 @@ Mapbox elevation reads run in short batches on the UI thread. A reusable Web Wor
 
 Land colors adapt to the visible elevation range, from pale cream in valleys to soft ochre on high ground. The lower-right scale shows the local range in feet or meters, initially based on browser locale. Change units under Map settings → Elevation.
 
+A quick drag coasts briefly on release. Pinch and wheel zooms have a shorter, subtler glide. Grab the map to stop it, or pause before releasing for a precise stop. Reduced motion disables both glides. Trackpad panning uses the device's own inertia.
+
 The map preloads a wider, lower-detail terrain patch for long drags. It switches to this buffer before reaching the edge of the detailed view and restores full detail when navigation settles. The URL follows the settled view, not the hidden map used for preloading.
 
 Vertical exaggeration adjusts continuously as you pan or zoom, easing toward the new relief over roughly a second or two. Jumping to another place or enabling reduced motion applies the scale immediately.
@@ -39,11 +41,15 @@ Mapped water stays blue when the sun dries the rain. The darker blue away from s
 
 The cutaway has a thin base at sea level. Its flat bottom drops as the lowest visible DEM elevation rises, with compression at high altitudes so the slab stays in frame. Local peaks add the same exaggerated relief as the surface. The blue cross-section uses mapped channels and distance from shore to suggest deeper water offshore, not measured bathymetry. It does not change the runoff simulation.
 
+Mapped river and stream centerlines carry moving highlights even without rain. The elevation trend along each visible line estimates downstream direction; flat reaches use the line's mapped order, which can be wrong. Steep downhill sections pick up speed and whitewater on the relief surface. These effects don't add water to the rain simulation. Water polygons without centerlines retain their ordinary shimmer.
+
 Niagara uses a steady hydraulic head field between upper and lower water levels (approximately 155 m and 97 m in the DEM). This drives the surface pattern, not a prediction of discharge. The falling sheets follow simplified [Horseshoe](https://www.openstreetmap.org/way/56539663), [American](https://www.openstreetmap.org/way/217355188) and [Bridal Veil](https://www.openstreetmap.org/way/162157664) outlines © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright). The grid cannot resolve every island or the talus below American Falls. Bridge decks use mapped road spans and estimated bank heights, not surveyed clearances.
 
 The compass follows the tilt and rotation of the relief. Drag it horizontally or use its arrow keys to rotate. Click it to face north.
 
 Try a burst over Māmalahoa in the Hanalei Valley gallery view. A fraction of hillside rain drains gradually through steep gullies, then joins the surface simulation. Moving water generates foam, spray and mist. Edge ribbons show runoff leaving the slab and mapped stream crossings with an estimated downstream direction.
+
+**Map settings → Land use** is an off-by-default experiment. Try Mānoa Valley and San Francisco in Gallery. Green marks mapped woods; a slightly darker shade of the base gold marks residential, commercial and industrial polygons. These [Streets v8 land-use classes](https://docs.mapbox.com/data/tilesets/reference/mapbox-streets-v8/#landuse) are not canopy percentages or impervious surface measurements. Coverage varies, polygons can overlap, and uncolored areas are not necessarily bare. From zoom 5, the overlay uses a separate Streets source capped at the travel view's tile level or zoom 12, whichever is lower. This keeps residential polygons consistent during pans without reducing road or terrain detail.
 
 ## Commands
 
