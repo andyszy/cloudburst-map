@@ -4,6 +4,9 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Basin } from "./basin";
 import { loadChannels, readChannels } from "./channels";
 import { createStorm } from "./storm";
+import { crestDistance, fallsElevation, nearFalls, riverHead } from "./niagara";
+import { decks } from "./spans";
+import { curtain, fallsMaterial } from "./falls";
 import "./pour.css";
 
 const span = 224;
@@ -27,6 +30,9 @@ function prepare(map: CityMap) {
   const channelsReady = loadChannels(map);
   for (const layer of map.getStyle().layers) {
     if (layer.type === "symbol") map.setLayoutProperty(layer.id, "visibility", "none");
+    if (layer.type === "fill" && layer["source-layer"] === "water" && layer.source !== "relief-streets") {
+      map.setPaintProperty(layer.id, "fill-color", "#50b5c4");
+    }
   }
   for (const id of ["road-simple copy", "bridge-simple"]) {
     if (map.getLayer(id)) {
@@ -74,10 +80,26 @@ async function sample(map: CityMap, channelsReady: () => boolean, signal: AbortS
   }
   const width = point(margin, atlasSpan / 2).distanceTo(point(margin + span, atlasSpan / 2));
   const scale = 3 * span / width;
-  const { streets, rivers, lakes } = readChannels(map, atlasN, size);
+  const { streets, rivers, lakes, offshore, bridges } = readChannels(map, atlasN, size);
+  const bounds = map.getBounds();
+  const niagara = bounds && bounds.getWest() < -79.066 && bounds.getEast() > -79.081 &&
+    bounds.getSouth() < 43.088 && bounds.getNorth() > 43.075;
+  const distance = niagara ? new Float32Array(bed.length).fill(1000) : null;
   for (let i = 0; i < bed.length; i++) {
+    if (distance && lakes[i] > 0.5) {
+      const { lng, lat } = point(i % atlasN, Math.floor(i / atlasN));
+      distance[i] = crestDistance(lng, lat);
+      bed[i] = fallsElevation(distance[i], bed[i]);
+    }
     streets[i] *= 1 - Math.max(rivers[i], lakes[i]);
   }
+  const head = distance && riverHead(atlasN, lakes, bed, distance);
+  const brink = distance?.map(d => Math.max(0, 1 - Math.abs(d) / 45));
+  const deck = decks(bridges, atlasN, bed, lakes, width / span);
+  const sheet = niagara && width < 12000 ? curtain((lng, lat) => {
+    const p = map.project([lng, lat]);
+    return new T.Vector3(p.x - 1, 0, p.y - 1).multiplyScalar(atlasSpan / (size - 2));
+  }, width / span) : new T.BufferGeometry();
   const print = new T.CanvasTexture(map.getCanvas());
   print.colorSpace = T.SRGBColorSpace;
   print.anisotropy = 8;
@@ -94,7 +116,7 @@ async function sample(map: CityMap, channelsReady: () => boolean, signal: AbortS
       if (x < 0 || x > atlasSpan || y < 0 || y > atlasSpan) return [];
       return [{ name: String(properties.name), peak, x, y, rank: Number(properties.symbolrank ?? properties.filterrank ?? 20) }];
     }).sort((a, b) => a.rank - b.rank);
-  return { bed, print, scale, streets, lakes, rivers, labels,
+  return { bed, print, scale, streets, lakes, rivers, offshore, labels, head, brink, deck, sheet,
     center: mapboxgl.MercatorCoordinate.fromLngLat(map.getCenter()), zoom: map.getZoom() };
 }
 
@@ -125,23 +147,33 @@ function liquid(print: T.Texture) {
     side: T.DoubleSide,
     vertexShader: `
       attribute float depth;
+      attribute float permanent;
+      attribute vec2 flow;
+      varying vec2 current;
+      varying float base;
       varying vec2 st;
       varying vec3 p;
       varying vec3 norm;
       varying float d;
       void main(){
         st = uv; p = position; norm = normal; d = depth;
+        base = permanent;
+        current = flow;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
       }`,
     fragmentShader: `
       uniform sampler2D paper;
       uniform float time;
+      varying vec2 current;
+      varying float base;
       varying vec2 st;
       varying vec3 p;
       varying vec3 norm;
       varying float d;
       void main(){
-        if (d < .025) discard;
+        if (d < .025 && base < .22) discard;
+        float opticalDepth = d + base;
+        if (d < .025 && current.x < .02 && norm.y < .42) discard;
         vec2 q = p.xz;
         vec2 swell = sin(mat2(.63,-.36,.32,.54)*q + time * vec2(.9,-.7));
         vec2 ripple = sin(q * 1.46 + time * vec2(2., -1.7) + 2.*swell + sin(q.yx * .74 + time));
@@ -150,13 +182,23 @@ function liquid(print: T.Texture) {
         vec3 R = reflect(-V, N);
         float f = pow(1. - clamp(dot(N,V), 0., 1.), 3.);
         vec3 floorInk = texture2D(paper, st + .012 * N.xz * min(1., d)).rgb;
-        vec3 blue = mix(vec3(.012,.56,.57), vec3(.003,.075,.16), 1.-exp(-.65*d));
-        vec3 water = mix(floorInk * vec3(.43,.87,.98), blue, .52 + .48 * (1.-exp(-1.7*d)));
+        vec3 blue = mix(vec3(.012,.56,.57), vec3(.003,.075,.16), 1.-exp(-.65*opticalDepth));
+        vec3 water = mix(floorInk * vec3(.43,.87,.98), blue, .52 + .48 * (1.-exp(-1.7*opticalDepth)));
         vec3 sky = mix(vec3(.95,.78,.5), vec3(.29,.72,.96), smoothstep(.0,.55,R.y));
         water = mix(water, sky, .09 + .78 * f);
         float sun = max(0.,dot(R,normalize(vec3(-.4,.72,-.54))));
         water += vec3(1.,.91,.69) * (1.6*pow(sun,460.) + .13*pow(sun,32.));
-        water += vec3(.48,.87,.93) * (1.-smoothstep(.025,.095,d)) * .52;
+        water += vec3(.48,.87,.93) * (1.-smoothstep(.025,.095,opticalDepth)) * .52;
+        float foam = current.x;
+        float head = current.y;
+        float speed = smoothstep(.0001,.004,fwidth(head)) * smoothstep(.5,1.5,base);
+        float wave = sin(head * 124. + time * 4. + 2.*swell.x + ripple.y);
+        float flecks = smoothstep(.0,.9,ripple.x * swell.y);
+        water += vec3(.32,.54,.57) * speed * pow(max(0.,wave),4.) * (.06 + .44*flecks);
+        if (foam > .01) {
+          float bubbles = .6 + .2*ripple.x + .2*swell.y;
+          water = mix(water, vec3(.8,.99,1.), smoothstep(.05,.95,foam)*bubbles);
+        }
         gl_FragColor = vec4(water,1.);
         #include <colorspace_fragment>
       }`,
@@ -173,6 +215,7 @@ export async function createRelief(map: CityMap) {
   const basin = new Basin(n, bed.slice(), lakes);
   const scene = new T.Scene();
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.localClippingEnabled = true;
   renderer.setPixelRatio(Math.min(2, devicePixelRatio));
   const canvas = renderer.domElement;
   canvas.className = "pour-stage";
@@ -181,7 +224,9 @@ export async function createRelief(map: CityMap) {
   const camera = new T.OrthographicCamera(-100, 100, 100, -100, 1, 1000);
   let portrait = innerWidth < innerHeight;
   function frameRelief() {
-    camera.position.set(portrait ? 28 : 76, portrait ? 325 : 207, 292);
+    const { lng, lat } = atlas.center.toLngLat();
+    if (nearFalls(lng, lat)) camera.position.set(-162, portrait ? 270 : 165, -255);
+    else camera.position.set(portrait ? 28 : 76, portrait ? 325 : 207, 292);
   }
   frameRelief();
   const orbit = new OrbitControls(camera, canvas);
@@ -221,8 +266,20 @@ export async function createRelief(map: CityMap) {
   const storm = createStorm(scene, g);
   const surface = g.clone();
   const depth = new T.BufferAttribute(basin.water, 1);
+  const permanent = new T.BufferAttribute(new Float32Array(n * n), 1);
+  surface.setAttribute("permanent", permanent);
+  const flow = new T.BufferAttribute(new Float32Array(n * n * 2), 2);
+  surface.setAttribute("flow", flow);
+  let falling = false;
   surface.setAttribute("depth", depth);
   const pool = new T.Mesh(surface, liquid(atlas.print));
+  const bridges = new T.Mesh(atlas.deck, new T.MeshBasicMaterial({
+    color: 0x95643c, side: T.DoubleSide,
+    clippingPlanes: [new T.Vector3(1,0,0), new T.Vector3(-1,0,0), new T.Vector3(0,0,1), new T.Vector3(0,0,-1)]
+      .map(normal => new T.Plane(normal, half)),
+  }));
+  const sheet = new T.Mesh(atlas.sheet, fallsMaterial(pool.material.uniforms.time, half));
+  scene.add(bridges, sheet);
   surface.setAttribute("uv", g.attributes.uv);
   const sun = new T.DirectionalLight(0xffeed0, 2.25);
   sun.position.set(-90, 115, -75);
@@ -290,6 +347,7 @@ export async function createRelief(map: CityMap) {
   for (const button of streetButtons) {
     button.onclick = () => {
       grooves = button.dataset.street === "grooves";
+      bridges.visible = !grooves;
       for (const other of streetButtons) other.setAttribute("aria-pressed", String(other === button));
       for (const layer of roadLayers) map.setLayoutProperty(layer.id, "visibility", grooves ? "none" : "visible");
       map.once("render", () => { if (!loading) atlas.print.needsUpdate = true; redraw = true; });
@@ -366,6 +424,7 @@ export async function createRelief(map: CityMap) {
     originY = atlasSpan / 2 + (center.y - atlas.center.y) / cell - half * ratio;
     stride = ratio;
     let low = Infinity, high = -Infinity;
+    falling = false;
     for (let i = 0; i < bed.length; i++) {
       const x = T.MathUtils.clamp(originX + (i % n) * ratio, 0, atlasSpan - 0.0001);
       const y = T.MathUtils.clamp(originY + Math.floor(i / n) * ratio, 0, atlasSpan - 0.0001);
@@ -379,15 +438,27 @@ export async function createRelief(map: CityMap) {
       high = Math.max(high, bed[i]);
       streets[i] = read(atlas.streets);
       lakes[i] = read(atlas.lakes);
-      cuts[i] = 1.2 * read(atlas.rivers) + 0.45 * lakes[i];
+      const river = read(atlas.rivers);
+      const foam = atlas.brink ? read(atlas.brink) : 0;
+      const head = atlas.head ? read(atlas.head) : 0;
+      flow.setXY(i, foam, head);
+      if (foam || (lakes[i] > .5 && head > .01 && head < .99)) falling = true;
+      cuts[i] = 1.2 * river + 0.45 * lakes[i];
+      permanent.setX(i, Math.max(0.36 * river, lakes[i] * (0.45 + 2.6 * (1 - Math.exp(-read(atlas.offshore) / 6)))));
       g.attributes.uv.setXY(i, (1 + x * (size - 2) / atlasSpan) / size, 1 - (1 + y * (size - 2) / atlasSpan) / size);
     }
     // Normalize against the visible land only: a distant peak entering the
     // prefetch margin must not make the entire visible landscape jump.
     const vertical = Math.min(atlas.scale / ratio, 45 / Math.max(1, high - low));
+    bridges.scale.set(1 / stride, vertical, 1 / stride);
+    bridges.position.set(-originX / stride - half, -low * vertical, -originY / stride - half);
+    sheet.scale.copy(bridges.scale);
+    sheet.position.copy(bridges.position);
+    flow.needsUpdate = true;
     for (let i = 0; i < bed.length; i++) bed[i] = (bed[i] - low) * vertical - cuts[i];
     if (wet && lastScale) basin.reframe(dx, dy, spacing, vertical / lastScale);
     lastScale = vertical;
+    permanent.needsUpdate = true;
     g.attributes.uv.needsUpdate = true;
     sculpt();
     redraw = true;
@@ -408,11 +479,20 @@ export async function createRelief(map: CityMap) {
     try {
       map.jumpTo({ center: next.toLngLat(), zoom: level });
       const patch = await sample(map, channelsReady, signal);
-      if (signal.aborted) { patch.print.dispose(); return; }
+      if (signal.aborted) { patch.print.dispose(); patch.deck.dispose(); patch.sheet.dispose(); return; }
       atlas.print.dispose();
+      atlas.deck.dispose();
+      atlas.sheet.dispose();
       atlas = patch;
+      bridges.geometry = patch.deck;
+      sheet.geometry = patch.sheet;
       ground.material.map = pool.material.uniforms.paper.value = patch.print;
-      if (place) { storm.reset(); basin.clear(); }
+      if (place) {
+        storm.reset();
+        basin.clear();
+        frameRelief();
+        orbit.update();
+      }
       advance(true);
       hint.textContent = "";
     } catch (error) {
@@ -587,7 +667,7 @@ export async function createRelief(map: CityMap) {
     last = now;
     const active = (pointer !== null || keyboard) && halo.visible;
     const pouring = active && continuous;
-    if (!wet && !active && !redraw && !storm.active && !drying) {
+    if (!wet && !active && !redraw && !storm.active && !drying && !falling) {
       budget = 0;
       return;
     }
@@ -624,7 +704,8 @@ export async function createRelief(map: CityMap) {
       wet = false;
       for (let i = 0; i < bed.length; i++) {
         const d = basin.water[i];
-        surface.attributes.position.setY(i, basin.bed[i] + d + 0.012);
+        // Restore the local waterline above the carved bed without adding runoff.
+        surface.attributes.position.setY(i, basin.bed[i] + cuts[i] + d + 0.012);
         if (d > 0.025) wet = true;
       }
       surface.attributes.position.needsUpdate = depth.needsUpdate = true;

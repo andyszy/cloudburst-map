@@ -1,0 +1,42 @@
+import { expect, it } from "vitest";
+import { shoreDistance } from "./channels";
+import { crestDistance, fallsElevation, riverHead } from "./niagara";
+import { decks } from "./spans";
+
+it("keeps the upper river south of Horseshoe and east of American Falls", () => {
+  for (const [lng, lat, height] of [
+    [-79.07577, 43.0769, 155], [-79.07577, 43.0775, 97],
+    [-79.069, 43.08474, 155], [-79.070, 43.08474, 97],
+  ]) expect(fallsElevation(crestDistance(lng, lat), 123)).toBe(height);
+  expect(fallsElevation(800, 123)).toBe(123);
+});
+
+it("drives a steady gradient between pools without leaking through banks", () => {
+  const water = new Float32Array(25);
+  water.fill(1, 10, 15);
+  const bed = new Float32Array(25).fill(155);
+  bed.fill(97, 12, 15);
+  const head = riverHead(5, water, bed, new Float32Array(25));
+  for (let i = 0; i < 5; i++) expect(head[10 + i]).toBeCloseTo(1 - i / 4, 2);
+});
+
+it("spans water above the surface even when a bridge ends at a tile seam", () => {
+  const water = new Float32Array(25);
+  water.fill(1, 11, 14);
+  const bed = new Float32Array(25).fill(100);
+  bed[10] = 115;
+  bed[14] = 125;
+  const mesh = decks([[{ x: 0, z: 2 }, { x: 2, z: 2 }]], 5, bed, water, 5);
+  expect(mesh.attributes.position.getY(0)).toBe(116);
+  expect(mesh.attributes.position.getY(2)).toBe(121);
+});
+
+it("shades a river toward midstream without treating tile edges as banks", () => {
+  const river = new Float32Array(25).fill(1);
+  for (let i = 0; i < 25; i += 5) river[i] = river[i + 4] = 0;
+  const distances = shoreDistance(river, 5);
+  expect([...distances.slice(0, 5)]).toEqual([0, 1, 2, 1, 0]);
+  expect(distances[22]).toBe(2);
+  river[12] = 0;
+  expect(shoreDistance(river, 5)[7]).toBe(1);
+});

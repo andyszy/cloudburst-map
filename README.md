@@ -21,6 +21,10 @@ Choose a landscape from Gallery or tap My location for a one-time browser locati
 
 Open Settings beside the sun to toggle place and peak labels independently or switch street styles. Tap the sun to evaporate the water. Starting another storm interrupts the dry-out.
 
+Mapped water stays blue when the sun dries the rain. The darker blue away from shore is an artistic cue, not measured depth. Mapbox Bathymetry v2 describes ocean contours, not riverbeds at neighborhood scale.
+
+Niagara uses a steady hydraulic head field between upper and lower water levels (approximately 155 m and 97 m in the DEM). This drives the surface pattern, not a prediction of discharge. The falling sheets follow simplified [Horseshoe](https://www.openstreetmap.org/way/56539663), [American](https://www.openstreetmap.org/way/217355188) and [Bridal Veil](https://www.openstreetmap.org/way/162157664) outlines © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright). The grid cannot resolve every island or the talus below American Falls. Bridge decks in Overlay mode use mapped road spans and estimated bank heights, not surveyed clearances.
+
 ## Commands
 
 - `npm test` runs the contour and water simulation tests.

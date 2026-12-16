@@ -9,6 +9,7 @@ const status = document.querySelector<HTMLElement>("#status")!;
 const destinations: [string, string, [number, number], number][] = [
   ["Mānoa Valley", "Oʻahu, Hawaiʻi", [-157.808, 21.316], 13.5],
   ["Milford Sound / Piopiotahi", "Fiordland, New Zealand", [167.895, -44.636], 12.5],
+  ["Niagara Falls", "Ontario & New York", [-79.0738, 43.0815], 14.9],
   ["San Francisco", "California, USA", [-122.428, 37.792], 13.6],
   ["La Paz", "Bolivia", [-68.128, -16.506], 13],
   ["Porto", "Douro River, Portugal", [-8.614, 41.141], 14],
