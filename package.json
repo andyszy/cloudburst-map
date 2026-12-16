@@ -12,10 +12,12 @@
   },
   "dependencies": {
     "@mapbox/mapbox-gl-geocoder": "5.1.0",
-    "mapbox-gl": "3.16.0"
+    "mapbox-gl": "3.16.0",
+    "three": "0.187.0"
   },
   "devDependencies": {
     "@types/mapbox__mapbox-gl-geocoder": "5.0.0",
+    "@types/three": "0.187.0",
     "typescript": "5.9.3",
     "vite": "7.3.8",
     "vitest": "4.1.12"

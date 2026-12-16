@@ -24,8 +24,9 @@ const DEFAULT_ZOOM = 13.59;
 const CONTOUR_LAYER = "contour";
 const CONTOUR_LINE_LAYER = "contour lines";
 const CONTOUR_LABEL_LAYER = "contour-label";
-const rainExperimentEnabled =
-  new URLSearchParams(window.location.search).get("experiment") === "rain";
+const experiment = new URLSearchParams(location.search).get("experiment");
+const pour = experiment === "pour";
+const rainExperimentEnabled = experiment === "rain";
 
 const peakLayerNames = ["peaks-overpass", "peaks-mapbox"];
 const layerOptions: LayerOption[] = [
@@ -74,6 +75,10 @@ if (!token) {
 }
 
 mapboxgl.accessToken = token;
+if (pour) {
+  document.body.classList.add("pour");
+  showStatus("Casting the landscape…");
+}
 
 const map = new mapboxgl.Map({
   container: mapElement,
@@ -81,7 +86,20 @@ const map = new mapboxgl.Map({
   hash: true,
   center: DEFAULT_CENTER,
   zoom: DEFAULT_ZOOM,
+  ...(pour && { interactive: false, preserveDrawingBuffer: true, projection: "mercator" as const, attributionControl: false }),
 });
+if (pour) map.addControl(new mapboxgl.AttributionControl({ compact: true }));
+if (experiment === "choose") {
+  const here = document.createElement("a");
+  here.className = "pour-here";
+  here.textContent = "Pour here";
+  const update = () => { here.href = `?experiment=pour${location.hash}`; };
+  update();
+  window.addEventListener("hashchange", update);
+  map.on("moveend", update);
+  here.addEventListener("click", update);
+  document.body.append(here);
+}
 
 map.addControl(
   new MapboxGeocoder({
@@ -122,6 +140,16 @@ map.on("load", async () => {
     setLayerVisibility(option.layerIds, option.defaultVisible);
   }
   refreshContourDisplay();
+  if (pour) {
+    try {
+      const { createRelief } = await import("./pour");
+      await createRelief(map);
+      hideStatus();
+    } catch (error) {
+      showStatus(error instanceof Error ? error.message : "Cannot load relief", true);
+    }
+    return;
+  }
   if (isPeelExperimentEnabled() && !peelExperimentStarted) {
     setupPeelExperiment(map);
     peelExperimentStarted = true;
