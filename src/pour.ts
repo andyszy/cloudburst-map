@@ -208,7 +208,7 @@ async function sample(map: CityMap, channelsReady: () => boolean, signal: AbortS
   const bounds = map.getBounds();
   const niagara = map.getZoom() >= 10 && bounds && bounds.getWest() < -79.066 && bounds.getEast() > -79.081 &&
     bounds.getSouth() < 43.088 && bounds.getNorth() > 43.075;
-  const { bed, rivers, lakes, offshore, streams, vertices, head, brink, image } = await buildPatch({
+  const { bed, rivers, lakes, offshore, streams, vertices, head, brink, image, currents } = await buildPatch({
     features: channelInput(map, detailed), bed: elevations, n: atlasN, size, meters: width / span,
     falls: niagara ? { longitude, latitude } : undefined,
   }, map.getCanvas(), signal);
@@ -269,7 +269,7 @@ async function sample(map: CityMap, channelsReady: () => boolean, signal: AbortS
   }));
   const continentalLabels = labels.filter(label => label.country && label.rank <= 3).concat(summits);
   const regionalLabels = summits.concat(labels.filter(label => !label.peak && !label.country));
-  return { bed, print, scale, lakes, rivers, offshore, labels, continentalLabels, regionalLabels, head, brink, deck, sheet, channels,
+  return { bed, print, scale, lakes, rivers, offshore, currents, labels, continentalLabels, regionalLabels, head, brink, deck, sheet, channels,
     center: mapboxgl.MercatorCoordinate.fromLngLat(map.getCenter()), zoom: map.getZoom() };
 }
 
@@ -309,6 +309,8 @@ function liquid(print: T.Texture, field: T.Data3DTexture, channels: T.Texture) {
       varying float turbulence;
       attribute vec2 flow;
       varying vec2 current;
+      attribute vec3 river;
+      varying vec3 driftFlow;
       varying float base;
       varying vec2 st;
       varying vec3 p;
@@ -319,6 +321,7 @@ function liquid(print: T.Texture, field: T.Data3DTexture, channels: T.Texture) {
         base = permanent;
         turbulence = churn;
         current = flow;
+        driftFlow = river;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
       }`,
     fragmentShader: `
@@ -330,6 +333,7 @@ function liquid(print: T.Texture, field: T.Data3DTexture, channels: T.Texture) {
       uniform float waterScale;
       varying float turbulence;
       varying vec2 current;
+      varying vec3 driftFlow;
       varying float base;
       varying vec2 st;
       varying vec3 p;
@@ -348,7 +352,8 @@ function liquid(print: T.Texture, field: T.Data3DTexture, channels: T.Texture) {
         float stream = texture2D(channels,st).r;
         if (d < .025 && base < .22 && stream < .28 && turbulence < .035) discard;
         float opticalDepth = d + max(base,.36*stream);
-        if (d < .025 && current.x < .02 && norm.y < .42 && turbulence < .035) discard;
+        float moving = smoothstep(.02,.45,length(driftFlow.xy)) * smoothstep(.18,.5,max(stream,base));
+        if (d < .025 && current.x < .02 && norm.y < .42 && turbulence < .035 && moving < .02) discard;
         vec2 q = waterOrigin + p.xz * (waterScale / 256.);
         float blend = smoothstep(.5,1.,waterScale);
         vec4 motion = mix(waves(q*2.), waves(q), blend);
@@ -381,6 +386,17 @@ function liquid(print: T.Texture, field: T.Data3DTexture, channels: T.Texture) {
         float speed = smoothstep(.0001,.004,fwidth(head)) * smoothstep(.5,1.5,base);
         float wave = texture(field,vec3(q*5. + swell*.024,head*2. + time*.067)).r;
         water += vec3(.12,.21,.24) * speed * smoothstep(.56,.93,wave);
+        if (moving > .01) {
+          // Crossfade two downstream traces while each resets out of sight.
+          float rapid = driftFlow.z;
+          vec2 travel = driftFlow.xy * (.16 + .24*rapid);
+          float phase = fract(time*.55);
+          vec2 seed = q*6. + ripple*.008;
+          float a = texture(field,vec3(seed-travel*phase,.18)).r;
+          float b = texture(field,vec3(seed-travel*fract(phase+.5),.68)).r;
+          float flecks = smoothstep(.38,.82,mix(a,b,abs(2.*phase-1.)));
+          water = mix(water,vec3(.81,.99,1.),moving*(.36*flecks + rapid*(.22+.42*flecks)));
+        }
         if (foam > .01) {
           float bubbles = .6 + .2*ripple.x + .2*swell.y;
           water = mix(water, vec3(.8,.99,1.), smoothstep(.05,.95,foam)*bubbles);
@@ -469,6 +485,8 @@ export async function createRelief(map: CityMap) {
   surface.setAttribute("permanent", permanent);
   const flow = new T.BufferAttribute(new Float32Array(n * n * 2), 2);
   surface.setAttribute("flow", flow);
+  const riverFlow = new T.BufferAttribute(new Float32Array(n * n * 3), 3);
+  surface.setAttribute("river", riverFlow);
   let falling = false, openWater = false;
   surface.setAttribute("depth", depth);
   const pool = new T.Mesh(surface, liquid(atlas.print, storm.noise, atlas.channels));
@@ -741,26 +759,33 @@ export async function createRelief(map: CityMap) {
       high = Math.max(high, heights[i]);
       lakes[i] = read(atlas.lakes);
       const river = read(atlas.rivers);
+      const vx = read(atlas.currents.x), vz = read(atlas.currents.z);
+      riverFlow.setXYZ(i, vx, vz, read(atlas.currents.rapids));
       const foam = atlas.brink ? read(atlas.brink) : 0;
       const head = atlas.head ? read(atlas.head) : 0;
       if (i < n || i >= n * (n - 1) || i % n === 0 || i % n === span) {
         const inward = i < n ? atlasN : i >= n * (n - 1) ? -atlasN : i % n === 0 ? 1 : -1;
-        // Sample along the channel, not a neighbouring mountain or bank.
-        const across = Math.abs(inward) === atlasN ? 1 : atlasN;
-        let upstream = Infinity;
-        if (river > .5) for (let offset = -5; offset <= 5; offset++) {
-          const k = j + inward * 4 + across * offset;
-          if (Math.abs(k % atlasN - j % atlasN) > 5 || atlas.rivers[k] < .5 || k < 0 || k >= atlas.bed.length) continue;
-          upstream = Math.min(upstream, atlas.bed[k]);
+        const outward = -Math.sign(inward) * (Math.abs(inward) === atlasN ? vz : vx);
+        let exits = outward > .05;
+        if (river > .5 && !vx && !vz) {
+          // Keep the terrain estimate for channels without a directed reach.
+          const across = Math.abs(inward) === atlasN ? 1 : atlasN;
+          let upstream = Infinity;
+          for (let offset = -5; offset <= 5; offset++) {
+            const k = j + inward * 4 + across * offset;
+            if (Math.abs(k % atlasN - j % atlasN) > 5 || atlas.rivers[k] < .5 || k < 0 || k >= atlas.bed.length) continue;
+            upstream = Math.min(upstream, atlas.bed[k]);
+          }
+          exits = upstream >= heights[i] - 1;
         }
-        outlets[i] = river > .5 && upstream >= heights[i] - 1 ? .035 * river : 0;
+        outlets[i] = river > .5 && exits ? .035 * river : 0;
         if (outlets[i]) falling = true;
       }
       flow.setXY(i, foam, head);
       if (foam || (lakes[i] > .5 && head > .01 && head < .99)) falling = true;
       cuts[i] = 1.2 * river + 0.45 * lakes[i];
       permanent.setX(i, lakes[i] * (0.45 + 2.6 * (1 - Math.exp(-read(atlas.offshore) / 6))));
-      if (permanent.getX(i) > .22 || river > .28) openWater = true;
+      if (permanent.getX(i) > .22 || river > .28 || vx || vz) openWater = true;
       g.attributes.uv.setXY(i, (1 + x * (size - 2) / atlasSpan) / size, 1 - (1 + y * (size - 2) / atlasSpan) / size);
     }
     // Normalize against the visible land only: a distant peak entering the
@@ -768,6 +793,7 @@ export async function createRelief(map: CityMap) {
     // Keep mountain ranges legible at continental scale (five cells per km of elevation).
     targetScale = Math.min(Math.max(.005, atlas.scale / ratio), 45 / Math.max(1, high - low));
     flow.needsUpdate = true;
+    riverFlow.needsUpdate = true;
     // Blend the Onion Map bands before cutting channels. Don't amplify tiny DEM variations on flats.
     const colorRange = Math.max(70, high - low);
     const colorScale = (ramp.length - 1) / colorRange;

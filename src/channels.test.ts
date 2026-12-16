@@ -2,6 +2,39 @@ import { expect, it } from "vitest";
 import { catchment, channelProjector, channelWidth, shoreDistance } from "./channels";
 import { crestDistance, fallsElevation, riverHead } from "./niagara";
 import { decks } from "./spans";
+import { riverCurrents } from "./currents";
+
+it("turns downstream through a bend even when the line is reversed and the pool is flat", () => {
+  const bed = Float32Array.from({ length: 225 }, (_, i) => 30 - Math.max(0, i % 15 - 6) - Math.floor(i / 15));
+  const line = [{ x: 0, z: 2 }, { x: 12, z: 2 }, { x: 12, z: 14 }];
+  for (const path of [line, [...line].reverse()]) {
+    const flow = riverCurrents([path], bed, 15, 20);
+    expect(flow.x[2 * 15 + 3]).toBeCloseTo(1);
+    expect(flow.z[9 * 15 + 12]).toBeCloseTo(1);
+    expect(flow.rapids.every(v => v === 0)).toBe(true);
+    expect(flow.x[7 * 15 + 4]).toBe(0);
+  }
+});
+
+it("confines whitewater to steep downhill reaches and respects horizontal scale", () => {
+  const bed = Float32Array.from({ length: 225 }, (_, i) => i % 15 < 7 ? 60 : 10);
+  const lines = [[{ x: -5, z: 0 }, { x: 7, z: 0 }, { x: 7, z: 0 }, { x: 17, z: 0 }]];
+  const flow = riverCurrents(lines, bed, 15, 10);
+  expect(flow.rapids[7]).toBeGreaterThan(.3);
+  expect(flow.rapids[2]).toBe(0);
+  expect(flow.x[14 * 15]).toBe(0);
+  expect(riverCurrents(lines, bed, 15, 1000).rapids.every(v => v === 0)).toBe(true);
+});
+
+it("keeps mapped order on flat terrain and blends tributaries without amplifying duplicates", () => {
+  const trunk = [{ x: 12, z: 6 }, { x: 0, z: 6 }];
+  const branch = [{ x: 6, z: 0 }, { x: 6, z: 6 }];
+  const flow = riverCurrents([trunk, trunk, branch], new Float32Array(169), 13, 10);
+  expect(flow.x[84]).toBeLessThan(0);
+  expect(flow.z[84]).toBeGreaterThan(0);
+  expect(flow.x[80]).toBeCloseTo(-1);
+  expect(flow.rapids.every(v => v === 0)).toBe(true);
+});
 
 it("keeps Swiss overview rivers narrow even for large catchments", () => {
   const regional = channelWidth(2.6, 1480);
