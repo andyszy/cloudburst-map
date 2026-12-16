@@ -162,6 +162,8 @@ async function uploadPrint(renderer: T.WebGLRenderer, print: T.Texture, signal: 
 }
 
 async function sample(map: CityMap, channelsReady: () => boolean, signal: AbortSignal) {
+  // Mapbox can decline setTerrain when the browser protects canvas readback.
+  const nativeTerrain = map.getTerrain()?.source === "relief";
   const readyMap = new Promise<void>((resolve, reject) => {
     const cleanup = () => {
       map.off("render", ready);
@@ -170,8 +172,9 @@ async function sample(map: CityMap, channelsReady: () => boolean, signal: AbortS
     };
     const cancel = () => { cleanup(); reject(signal.reason); };
     const ready = () => {
-      if (!map.isSourceLoaded("relief") || !channelsReady() ||
-        map.queryTerrainElevation(map.getCenter(), { exaggerated: false }) == null) return;
+      if (!channelsReady()) return;
+      if (nativeTerrain && (!map.isSourceLoaded("relief") ||
+        map.queryTerrainElevation(map.getCenter(), { exaggerated: false }) == null)) return;
       cleanup();
       resolve();
     };
@@ -194,7 +197,7 @@ async function sample(map: CityMap, channelsReady: () => boolean, signal: AbortS
   const samplePoint = point(0, 0);
   const options = { exaggerated: false };
   let slice = performance.now();
-  for (let i = 0; i < elevations.length; i++) {
+  for (let i = 0; nativeTerrain && i < elevations.length; i++) {
     if (i % (4 * atlasN) === 0 && performance.now() - slice > 3) {
       await new Promise(requestAnimationFrame);
       signal.throwIfAborted();
@@ -215,6 +218,7 @@ async function sample(map: CityMap, channelsReady: () => boolean, signal: AbortS
     bounds.getSouth() < 43.088 && bounds.getNorth() > 43.075;
   const { bed, rivers, lakes, offshore, bathymetry, streams, vertices, head, brink, image, currents } = await buildPatch({
     features: channelInput(map, detailed), bed: elevations, n: atlasN, size, meters: width / span,
+    terrainRGB: !nativeTerrain,
     falls: niagara ? { longitude, latitude } : undefined,
   }, map.getCanvas(), signal);
   const channels = new T.DataTexture(streams, size, size, T.RedFormat);
@@ -423,6 +427,10 @@ export async function createRelief(map: CityMap) {
   renderer.setPixelRatio(Math.min(2, devicePixelRatio));
   const canvas = renderer.domElement;
   canvas.className = "pour-stage";
+  // Keep a long touch on the map in the pointer stream, not Safari's loupe.
+  canvas.addEventListener("touchstart", e => {
+    if (e.touches.length === 1 && e.cancelable) e.preventDefault();
+  }, { passive: false });
   document.body.append(canvas);
   const camera = new T.OrthographicCamera(-100, 100, 100, -100, 1, 1000);
   let portrait = innerWidth < innerHeight;

@@ -10,6 +10,11 @@ body.pour::before {
   background: rgb(0 0 0 / 8%);
   opacity: var(--storm, 0);
 }
+.pour-stage, .relief-labels, .rain-tip, .map-keys, #compass {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
 #compass {
   position: fixed;
   top: 10px;
@@ -23,7 +28,6 @@ body.pour::before {
   background: transparent;
   cursor: grab;
   touch-action: none;
-  user-select: none;
 }
 #compass svg { display: block; overflow: visible; pointer-events: none; }
 #compass::before, #compass::after {
@@ -183,7 +187,6 @@ body.pour::before {
   text-align: center;
   text-wrap: balance;
   pointer-events: none;
-  user-select: none;
 }
 .rain-tip.dismissed { opacity: 0; }
 @media (max-height: 600px) {

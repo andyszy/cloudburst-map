@@ -7,7 +7,7 @@ let worker: Worker | undefined;
 export async function buildPatch(input: PatchInput, canvas: HTMLCanvasElement, signal: AbortSignal): Promise<TerrainPatch> {
   signal.throwIfAborted();
   if (typeof Worker === "undefined" || typeof OffscreenCanvas === "undefined" ||
-      typeof createImageBitmap === "undefined") return preparePatch(input);
+      typeof createImageBitmap === "undefined") return preparePatch(input, signal);
   const snapshot = await createImageBitmap(canvas);
   if (signal.aborted) {
     snapshot.close();
@@ -27,7 +27,8 @@ export async function buildPatch(input: PatchInput, canvas: HTMLCanvasElement, s
     }
     function abort() { stop(signal.reason); }
     signal.addEventListener("abort", abort, { once: true });
-    current.onmessage = ({ data }: MessageEvent<TerrainPatch>) => {
+    current.onmessage = ({ data }: MessageEvent<TerrainPatch | { error: string }>) => {
+      if ("error" in data) return stop(new Error(data.error));
       cleanup();
       resolve(data);
     };

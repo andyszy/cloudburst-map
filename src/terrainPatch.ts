@@ -9,6 +9,7 @@ export interface PatchInput {
   size: number;
   meters: number;
   snapshot?: ImageBitmap;
+  terrainRGB?: boolean;
   falls?: { longitude: number[]; latitude: number[] };
 }
 
@@ -27,8 +28,12 @@ function readPrint(snapshot: ImageBitmap) {
   }
 }
 
-export function preparePatch({ features, bed, n, size, meters, falls, snapshot }: PatchInput) {
+export async function preparePatch({ features, bed, n, size, meters, falls, snapshot, terrainRGB }: PatchInput, signal?: AbortSignal) {
   const image = snapshot && readPrint(snapshot);
+  if (terrainRGB) {
+    const { sampleRGB } = await import("./terrainRGB");
+    await sampleRGB(features, size, n, bed, signal);
+  }
   const { rivers, lakes, offshore, bathymetry, bridges, streams, currents } = readChannels(features, n, size, bed, meters);
   const distance = falls ? new Float32Array(bed.length).fill(1000) : null;
   if (falls && distance) {
@@ -45,4 +50,4 @@ export function preparePatch({ features, bed, n, size, meters, falls, snapshot }
   return { bed, rivers, lakes, offshore, bathymetry, head, brink, vertices, streams, image, currents };
 }
 
-export type TerrainPatch = ReturnType<typeof preparePatch>;
+export type TerrainPatch = Awaited<ReturnType<typeof preparePatch>>;

@@ -19,6 +19,8 @@ Three.js renders a square of the original map over Mapbox Terrain-DEM. The 225 �
 
 The visible relief moves inside a 337 × 337 sample with a quarter-view of extra terrain on each side. Panning and pinching request fresh tiles during the gesture. If a gesture outruns the network, the view stays within loaded terrain until the next sample is ready.
 
+When browser privacy protections prevent Mapbox GL from enabling terrain, the terrain worker decodes [Mapbox Terrain-RGB](https://docs.mapbox.com/data/tilesets/guides/access-elevation-data/) PNGs directly instead of reading elevation through a canvas. This uses the same public Mapbox token and incurs Raster Tiles API requests only on the fallback path. Safari protections can stay on.
+
 Mapbox elevation reads run in short batches on the UI thread. A reusable Web Worker prepares drainage areas, water masks, shore distances, bridge vertices and Niagara’s flow field. It also converts the full-resolution map snapshot and single-channel stream mask into pixel buffers. During a pan the renderer uploads the next map in bands across frames, keeping the previous terrain visible until the new texture is complete. Browsers without workers, OffscreenCanvas or createImageBitmap prepare terrain locally and upload the map canvas directly.
 
 Land colors adapt to the visible elevation range, from pale cream in valleys to soft ochre on high ground. The lower-right scale shows the local range in feet or meters, initially based on browser locale. Change units under Map settings → Elevation.
