@@ -3,19 +3,33 @@ import mapboxgl from "mapbox-gl";
 import "@mapbox/mapbox-gl-geocoder/dist/mapbox-gl-geocoder.css";
 import "mapbox-gl/dist/mapbox-gl.css";
 import { createRelief } from "./pour";
-import { buildContourPresentationFromElevations } from "./terrain";
+import { getContourColor } from "./terrain";
+import { localize, text, type Place } from "./i18n";
 
 const status = document.querySelector<HTMLElement>("#status")!;
-const destinations: [string, string, [number, number], number][] = [
-  ["Mānoa Valley", "Oʻahu, Hawaiʻi", [-157.808, 21.316], 13.5],
-  ["Milford Sound / Piopiotahi", "Fiordland, New Zealand", [167.895, -44.636], 12.5],
-  ["Niagara Falls", "Ontario & New York", [-79.0738, 43.0815], 14.9],
-  ["San Francisco", "California, USA", [-122.428, 37.792], 13.6],
-  ["La Paz", "Bolivia", [-68.128, -16.506], 13],
-  ["Porto", "Douro River, Portugal", [-8.614, 41.141], 14],
-  ["Mount Fuji", "Honshu, Japan", [138.727, 35.361], 11.8],
+const destinations: [Place, [number, number], number][] = [
+  ["manoa", [-157.808, 21.316], 13.5],
+  ["hanalei", [-159.51425, 22.1638], 13.55],
+  ["milford", [167.895, -44.636], 12.5],
+  ["niagara", [-79.0738, 43.0815], 14.9],
+  ["sf", [-122.428, 37.792], 13.6],
+  ["lapaz", [-68.128, -16.506], 13],
+  ["porto", [-8.614, 41.141], 14],
+  ["pittsburgh", [-80.009, 40.441], 13.25],
+  ["chongqing", [106.579, 29.564], 12.85],
+  ["kamo", [135.773, 35.029], 14.15],
+  ["fuji", [138.727, 35.361], 11.8],
+  ["roraima", [-60.765, 5.16], 12.25],
+  ["ngorongoro", [35.587, -3.17], 11.4],
+  ["faroe", [-6.96, 62.19], 9.45],
+  ["canyon", [-112.12, 36.105], 10.9],
+  ["bromo", [112.95, -7.945], 12.35],
+  ["rockies", [-105.75, 40.25], 9.15],
+  ["yosemite", [-119.605, 37.741], 11.65],
+  ["himalayas", [83.5, 30], 4.55],
 ];
 function report(error: unknown) {
+  document.body.classList.remove("loading");
   status.hidden = false;
   status.textContent = error instanceof Error ? error.message : "Could not load this landscape.";
   status.setAttribute("role", "alert");
@@ -37,22 +51,27 @@ async function start() {
     attributionControl: false,
   });
   map.on("error", ({ error }) => report(error));
+  map.once("style.load", () => {
+    // The land layer already uses the ramp's palest shade. Avoid baking
+    // absolute-altitude fills into the first tiles before the relief is ready.
+    map.setLayoutProperty("contour", "visibility", "none");
+    map.setPaintProperty("contour lines", "line-color", getContourColor(.15));
+    for (const layer of map.getStyle().layers) {
+      if (layer.type !== "line" || layer["source-layer"] !== "road") continue;
+      const width = layer.paint?.["line-width"] ?? 1;
+      // Mapbox requires zoom to stay in the outer interpolation. Scale only its outputs.
+      if (Array.isArray(width) && width[0] === "interpolate") {
+        const scaled: mapboxgl.ExpressionSpecification = ["interpolate", width[1], width[2]];
+        for (let i = 3; i < width.length; i += 2) scaled.push(width[i], ["*", .5, width[i + 1]]);
+        map.setPaintProperty(layer.id, "line-width", scaled);
+      } else {
+        map.setPaintProperty(layer.id, "line-width", ["*", .5, width]);
+      }
+    }
+  });
   map.addControl(new mapboxgl.AttributionControl({ compact: true }));
   await new Promise<void>(resolve => map.once("load", () => resolve()));
 
-  let lastKey = "";
-  function colorTerrain() {
-    const elevations = map.queryRenderedFeatures({ layers: ["contour"] }).map(f => f.properties?.ele);
-    const colors = buildContourPresentationFromElevations(elevations);
-    const key = colors.thresholds.join(",");
-    if (key === lastKey) return;
-    lastKey = key;
-    map.setPaintProperty("contour", "fill-color", colors.fillColorExpression);
-    map.setPaintProperty("contour lines", "line-color", colors.lineColorExpression);
-  }
-  colorTerrain();
-  map.on("moveend", colorTerrain);
-  map.on("idle", colorTerrain);
   const goTo = await createRelief(map);
   const search = new MapboxGeocoder({
     accessToken, marker: false, placeholder: "Find a place",
@@ -66,11 +85,17 @@ async function start() {
   async function visit(center: [number, number], zoom?: number) {
     const id = ++trip;
     locate.disabled = false;
-    message.textContent = "Casting the landscape…";
+    message.textContent = "";
+    document.body.classList.add("loading");
     await goTo(center, zoom);
-    if (trip === id) message.textContent = "";
+    if (trip === id) document.body.classList.remove("loading");
   }
-  for (const [name, region, center, zoom] of destinations) {
+  localize(gallery);
+  localize(galleryButton);
+  galleryButton.append(text.gallery);
+  gallery.setAttribute("aria-label", text.gallery);
+  for (const [place, center, zoom] of destinations) {
+    const [name, region] = text.places[place];
     const button = document.createElement("button");
     const subtitle = document.createElement("small");
     subtitle.textContent = region;
@@ -84,6 +109,7 @@ async function start() {
     gallery.append(button);
   }
   locate.onclick = () => {
+    document.body.classList.remove("loading");
     if (!navigator.geolocation) {
       message.textContent = "Location unavailable. Try search instead.";
       return;
@@ -112,6 +138,7 @@ async function start() {
   map.addControl(search, "top-left");
   document.querySelector<HTMLElement>(".destinations")!.hidden = false;
   status.hidden = true;
+  document.body.classList.remove("loading");
 }
 
 start().catch(report);

@@ -82,21 +82,105 @@ export function createStorm(scene: T.Scene, ground: T.BufferGeometry) {
   const shower = new T.InstancedMesh(new T.CylinderGeometry(.095, .2, 1, 4),
     new T.MeshBasicMaterial({ color: 0x8ddfff, transparent: true, opacity: .76, depthWrite: false }), 700);
   shower.frustumCulled = false;
-  scene.add(cloud, shadow, shower);
+  const sky = new T.Mesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({
+    transparent: true, depthTest: false, depthWrite: false,
+    uniforms: {
+      field: cloud.material.uniforms.field, time: { value: 0 }, cover: { value: 0 }, aspect: { value: 1 },
+    },
+    vertexShader: `
+      varying vec2 point;
+      void main() {
+        point = vec2(uv.x, 1. - uv.y);
+        gl_Position = vec4(position.x, 1. - .56 * point.y, 0., 1.);
+      }`,
+    fragmentShader: `
+      uniform highp sampler3D field;
+      uniform float time, cover, aspect;
+      varying vec2 point;
+      void main() {
+        vec3 p = vec3((point.x - .5)*aspect*.32 - time*.016, point.y*.09, time*.009);
+        float billow = .55*texture(field,p).r + .27*texture(field,p*2.2).r
+                     + .13*texture(field,p*4.7).r + .05*texture(field,p*10.).r;
+        float edge = .63*cover + (billow-.5)*.9 - point.y;
+        float alpha = smoothstep(-.16,.14,edge)*smoothstep(0.,.35,cover);
+        vec3 shade = mix(vec3(.79,.83,.87), vec3(.12,.17,.24), cover);
+        vec3 light = mix(shade,vec3(1.,.97,.89), smoothstep(.32,.85,billow)*.68);
+        gl_FragColor = vec4(light, alpha*.86);
+        #include <colorspace_fragment>
+      }`,
+  }));
+  sky.frustumCulled = false;
+  sky.renderOrder = 100;
+  // Fill the gap between the screen-space cloud bank and the back of the
+  // relief. Far-plane depth keeps these darker streaks off the terrain.
+  const distantRain = new T.Mesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: {
+      time: sky.material.uniforms.time, aspect: sky.material.uniforms.aspect, rate: { value: 0 },
+    },
+    vertexShader: `
+      varying vec2 point;
+      void main() {
+        point = vec2(uv.x, 1. - uv.y);
+        gl_Position = vec4(position.x, 1. - point.y, 1., 1.);
+      }`,
+    fragmentShader: `
+      uniform float time, aspect, rate;
+      varying vec2 point;
+      float hash(vec2 p) { return fract(sin(dot(p,vec2(41.3,289.1)))*43758.54); }
+      void main() {
+        vec2 p = point * vec2(68.*aspect, 7.);
+        float width = max(.035, fwidth(p.x)*.55);
+        p.y -= time * (3.6 + hash(vec2(floor(p.x), 1.)) * 2.);
+        vec2 cell = floor(p);
+        if (hash(cell) > rate * .68) discard;
+        vec2 d = fract(p) - (.16 + .68*vec2(hash(cell+31.),hash(cell+57.)));
+        float streak = (1.-smoothstep(0.,width,abs(d.x))) * (1.-smoothstep(.02,.15,abs(d.y)));
+        float fade = smoothstep(0.,.12,point.y)*(1.-smoothstep(.64,1.,point.y));
+        gl_FragColor = vec4(.13,.31,.41,streak * fade * .72);
+      }`,
+  }));
+  distantRain.frustumCulled = false;
+  distantRain.renderOrder = -1;
+  scene.add(cloud, shadow, shower, sky, distantRain);
   const matrix = new T.Matrix4();
+  const positions = ground.getAttribute("position");
+  const drops = Array.from({ length: shower.count }, () => Math.floor(Math.random() * positions.count));
   let released = 0, amount = 0;
   const location = new T.Vector3();
   function reset() {
     released = 0;
-    cloud.visible = shadow.visible = shower.visible = false;
+    cloud.visible = shadow.visible = shower.visible = sky.visible = distantRain.visible = false;
+    sky.material.uniforms.cover.value = 0;
   }
   reset();
   return {
+    noise: cloud.material.uniforms.field.value as T.Data3DTexture,
     reset,
     get active() { return cloud.visible; },
     release(now: number) { released = now; },
+    soak(now: number, rate: number) {
+      sky.visible = distantRain.visible = true;
+      distantRain.material.uniforms.rate.value = rate;
+      const u = sky.material.uniforms;
+      u.time.value = now / 1000;
+      u.aspect.value = innerWidth / innerHeight;
+      u.cover.value += (rate - u.cover.value) * .12;
+      shower.visible = true;
+      shower.count = Math.round(drops.length * rate);
+      shower.material.opacity = .48 + .4 * rate;
+      for (let i = 0; i < shower.count; i++) {
+        const vertex = drops[i];
+        const phase = (now * .0025 + i * .38197) % 1;
+        matrix.makeScale(1, 3 + 4 * phase, 1);
+        matrix.setPosition(positions.getX(vertex), positions.getY(vertex) + 38 * (1 - phase), positions.getZ(vertex));
+        shower.setMatrixAt(i, matrix);
+      }
+      shower.instanceMatrix.needsUpdate = true;
+    },
     draw(now: number, anchor: T.Vector3, charging: boolean, strength: number, continuous: boolean) {
       if (charging) {
+        sky.visible = distantRain.visible = false;
         released = 0;
         amount = strength;
         location.copy(anchor);
@@ -105,7 +189,8 @@ export function createStorm(scene: T.Scene, ground: T.BufferGeometry) {
         return;
       }
       const t = released ? (now - released) / 720 : 0;
-      const radius = continuous ? 12 + 10 * amount : 12 + 33 * amount;
+      const rainRadius = continuous ? 12 + 10 * amount : 12 + 33 * amount;
+      const radius = continuous ? 2 * rainRadius : rainRadius;
       const height = 23 + radius * .79;
       cloud.visible = shadow.visible = true;
       cloud.position.copy(location);
@@ -125,7 +210,7 @@ export function createStorm(scene: T.Scene, ground: T.BufferGeometry) {
       shower.count = Math.round(continuous ? 45 + 115 * amount : 140 + 560 * amount);
       for (let i = 0; i < shower.count; i++) {
         const a = i * 2.39996;
-        const r = Math.sqrt(i / shower.count) * radius * (continuous ? .36 : .73);
+        const r = Math.sqrt(i / shower.count) * rainRadius * (continuous ? .36 : .73);
         const phase = ((continuous ? now * .003 : t * 2.6) + i * .38197) % 1;
         matrix.makeScale(1, 3 + 7 * phase, 1);
         matrix.setPosition(location.x + r * Math.cos(a), location.y + height * .8 * (1 - phase ** 2),

@@ -30,7 +30,7 @@ export function decks(lines: Point[][], n: number, bed: Float32Array, water: Flo
       return { t, height: level + 6 };
     }
     const a = bank(0, -1), b = bank(length, 1);
-    const width = Math.max(.23, 3 / meters);
+    const width = Math.max(.115, 1.5 / meters);
     const edge = (p: Point, side: number) => {
       const t = (p.x - start.x) * dx + (p.z - start.z) * dz;
       return [p.x - side * dz * width, T.MathUtils.lerp(a.height, b.height, (t - a.t) / (b.t - a.t)), p.z + side * dx * width];

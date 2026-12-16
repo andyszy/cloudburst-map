@@ -1,6 +1,41 @@
 import { expect, it } from "vitest";
 import { Basin } from "./basin";
 
+it("soaks every cell evenly without replacing pooled water", () => {
+  const basin = new Basin(3, Float32Array.of(3, 2, 1, 2, 0, 2, 1, 2, 3));
+  basin.water[4] = 1;
+  basin.soak(.25);
+  expect([...basin.water]).toEqual([.25, .25, .25, .25, 1.25, .25, .25, .25, .25]);
+});
+
+it("leaves narrow downhill runoff after a burst without creating water", () => {
+  const n = 41;
+  const bed = Float32Array.from({ length: n*n }, (_, i) => Math.max(0, 28 - Math.floor(i/n)));
+  const b = new Basin(n, bed);
+  const flat = new Basin(n, new Float32Array(n*n));
+  b.burst(20, 12, 0);
+  flat.burst(20, 12, 0);
+  const sum = (a: Float32Array) => a.reduce((s, v) => s + v, 0);
+  b.step();
+  expect(sum(b.trickle)).toBeGreaterThan(0);
+  expect(b.downhill[12*n+20]).toBe(13*n+20);
+  expect(b.downhill[28*n+20]).toBe(28*n+20);
+  b.reframe(0, 0, 1, 1);
+  expect(sum(b.water)).toBeCloseTo(sum(flat.water), 4);
+  expect(b.draining).toBe(false);
+});
+
+it("spills only at a draining edge and clears spray with the water", () => {
+  const b = new Basin(9, new Float32Array(81));
+  b.water[4] = 1;
+  b.step();
+  expect(b.spill[4]).toBeGreaterThan(0);
+  expect(b.spill[13]).toBe(0);
+  expect(b.turbulence[13]).toBeGreaterThan(0);
+  b.clear();
+  expect(b.turbulence.some(Boolean) || b.spill.some(Boolean)).toBe(false);
+});
+
 it("dumps a wider, deeper pulse at full charge without wrapping across the edge", () => {
   const b = new Basin(81, new Float32Array(81 ** 2));
   b.burst(0, 40, 0.2);

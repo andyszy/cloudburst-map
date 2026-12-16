@@ -9,21 +9,33 @@ An interactive relief sculpture of your hometown, spun off from [Onion Map](http
 3. Set `VITE_MAPBOX_TOKEN` to a public (`pk.`) Mapbox browser token with access to the Studio style.
 4. Run `npm run dev`.
 
-The default view is Diamond Head at `#14.83/21.26235/-157.81381`. Pan with two fingers or a mouse drag, pinch or use a mouse wheel to zoom, right-drag to orbit, or search for another place. Navigation resamples the overlapping water depths; water outside the new patch is discarded.
+The default view is Lēʻahi (Diamond Head) at `#14.83/21.26235/-157.81381`. Pan with two fingers or a mouse drag, pinch or use a mouse wheel to zoom, right-drag to orbit, or search for another place. Navigation resamples the overlapping water depths; water outside the new patch is discarded.
 
-Hold to grow a volumetric cloud and release to dump the accumulated water at once. Space charges a cloud at the center. A second touch cancels the charge. Shift-click and hold for continuous rain. **Streets: Overlay** draws roads in ink; **Grooves** removes the ink and carves those roads into the relief without resetting the water.
+Selected Oʻahu landmarks use Hawaiian names first in every language. Sources include [Hawaiʻi State Parks](https://dlnr.hawaii.gov/dsp/parks/oahu/diamond-head-state-monument/), the [Hawaiʻi Board on Geographic Names](https://files.hawaii.gov/dbedt/op/gis/bgn/HBGN_Meeting_20240903_05-OahuPlaceNames.pdf) and [Punahou School](https://www.punahou.edu/building-facilities-detail?pk=158063).
 
-Three.js renders a square of the original map over Mapbox Terrain-DEM. The 225 × 225 model uses persistent edge flows driven by differences in surface height. Mapbox Streets v8 waterways lower the bed; mapped water polygons receive runoff at local elevation. Grooves exclude tagged bridges and tunnels. The edges drain freely. Heights, incision depths, flow rates and time are artistic exaggerations, not surveyed drainage, underground pipes or a flood forecast.
+Choose a tool in Map settings. **Burst** (default): hold to grow a cloud and release for rain. A second touch cancels the charge. **Pour**: hold and drag for continuous rain. **Soak**: click or tap for a brief shower across the map, or hold and drag up for heavier rain and down for lighter rain. Release to let the clouds clear. Space uses the selected tool at the center; Shift-drag is a shortcut for Pour. Streets are drawn in ink for orientation and do not alter the terrain.
+
+Three.js renders a square of the original map over Mapbox Terrain-DEM. The 225 × 225 model uses persistent edge flows driven by differences in surface height. Mapbox Streets v8 waterways lower the bed; mapped water polygons receive runoff at local elevation. The edges drain freely. Heights, incision depths, flow rates and time are artistic exaggerations, not surveyed drainage, underground pipes or a flood forecast.
 
 The visible relief moves inside a 337 × 337 sample with a quarter-view of extra terrain on each side. Panning and pinching request fresh tiles during the gesture. If a gesture outruns the network, the view stays within loaded terrain until the next sample is ready.
 
+Land colors adapt to the visible elevation range, from pale cream in valleys to soft ochre on high ground. The lower-right scale shows the local range in feet or meters, initially based on browser locale. Change units under Map settings → Elevation.
+
 Choose a landscape from Gallery or tap My location for a one-time browser location request. Like other views, the map center appears in the URL; check it before sharing.
 
-Open Settings beside the sun to toggle place and peak labels independently or switch street styles. Tap the sun to evaporate the water. Starting another storm interrupts the dry-out.
+The Gallery button, destination names and subtitles, and rain hints use the first supported browser language: Arabic, Bengali, Chinese (Simplified or Traditional), English, French, Hindi, Japanese, Portuguese, Russian or Spanish. Other languages fall back to English. Map labels and elevation units are independent of this choice.
 
-Mapped water stays blue when the sun dries the rain. The darker blue away from shore is an artistic cue, not measured depth. Mapbox Bathymetry v2 describes ocean contours, not riverbeds at neighborhood scale.
+Regional views such as the Rocky Mountains and Himalayas use exaggerated relief on the same 225 × 225 grid. Small islands and valleys can disappear at this scale. Below zoom 4, labels show major countries instead of cities. Below zoom 8, up to two summits are shown from a short hand-picked list per continent.
 
-Niagara uses a steady hydraulic head field between upper and lower water levels (approximately 155 m and 97 m in the DEM). This drives the surface pattern, not a prediction of discharge. The falling sheets follow simplified [Horseshoe](https://www.openstreetmap.org/way/56539663), [American](https://www.openstreetmap.org/way/217355188) and [Bridal Veil](https://www.openstreetmap.org/way/162157664) outlines © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright). The grid cannot resolve every island or the talus below American Falls. Bridge decks in Overlay mode use mapped road spans and estimated bank heights, not surveyed clearances.
+Open Settings to toggle place labels, peak labels, water labels and streets independently. Blue italic names come from Mapbox Streets’ natural labels where available. The Streets switch also hides bridge decks without changing runoff. The sun fades in when rainwater collects and fades out when it is gone. Tap it to evaporate the water. Starting another storm interrupts the dry-out.
+
+Mapped water stays blue when the sun dries the rain. The darker blue away from shore is an artistic cue, not measured depth. Mapbox Bathymetry v2 describes ocean contours, not riverbeds at neighborhood scale. Where only stream centerlines are mapped, widths are estimated from the local DEM catchment, not surveyed banks. Between zoom 12 and 13, the app requests and caches extra zoom-13 Streets tiles so tributaries can fade gradually at wider scales.
+
+Niagara uses a steady hydraulic head field between upper and lower water levels (approximately 155 m and 97 m in the DEM). This drives the surface pattern, not a prediction of discharge. The falling sheets follow simplified [Horseshoe](https://www.openstreetmap.org/way/56539663), [American](https://www.openstreetmap.org/way/217355188) and [Bridal Veil](https://www.openstreetmap.org/way/162157664) outlines © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright). The grid cannot resolve every island or the talus below American Falls. Bridge decks use mapped road spans and estimated bank heights, not surveyed clearances.
+
+The compass follows the tilt and rotation of the relief. Drag it horizontally or use its arrow keys to rotate. Click it to face north.
+
+Try a burst over Māmalahoa in the Hanalei Valley gallery view. A fraction of hillside rain drains gradually through steep gullies, then joins the surface simulation. Moving water generates foam, spray and mist. Edge ribbons show runoff leaving the slab and mapped stream crossings with an estimated downstream direction.
 
 ## Commands
 

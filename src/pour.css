@@ -2,6 +2,48 @@ body.pour {
   background: radial-gradient(ellipse at 47% 38%, #fff9e9, #ece1c9 70%, #d8ccb7);
   color: #253b38;
 }
+body.pour::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: rgb(0 0 0 / 8%);
+  opacity: var(--storm, 0);
+}
+#compass {
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  z-index: 4;
+  transform: translateX(-50%);
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  color: #253b38;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+#compass svg { display: block; overflow: visible; pointer-events: none; }
+#compass::before, #compass::after {
+  position: absolute;
+  top: 27px;
+  width: 9px;
+  height: 9px;
+  content: "";
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  opacity: 0;
+}
+#compass::before { left: -13px; transform: rotate(135deg); }
+#compass::after { right: -13px; transform: rotate(-45deg); }
+#compass:is(:hover,:focus-visible,:active)::before,
+#compass:is(:hover,:focus-visible,:active)::after { opacity: .85; }
+#compass:active { cursor: grabbing; }
+@media (prefers-reduced-motion: no-preference) {
+  #compass::before, #compass::after { transition: opacity .16s; }
+}
 .pour .mapboxgl-ctrl-top-left { position: fixed; z-index: 6; visibility: visible; }
 .pour .mapboxgl-ctrl-geocoder {
   width: min(320px, 100vw - 184px);
@@ -73,6 +115,96 @@ body.pour {
   display: flex;
   gap: 8px;
 }
+.elevation-key:not([hidden]) {
+  position: fixed;
+  right: max(18px, env(safe-area-inset-right));
+  bottom: calc(var(--bottom) + 6px);
+  width: min(156px, 45vw);
+  display: flex;
+  justify-content: space-between;
+  padding-top: 10px;
+  background-repeat: no-repeat;
+  font: 500 11px/1.3 system-ui;
+  font-variant-numeric: tabular-nums;
+  color: #405653;
+  text-shadow: 0 0 3px #fff9e9;
+  pointer-events: none;
+}
+.elevation-key::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 6px;
+  box-shadow: inset 0 0 0 1px #61471938;
+}
+.rain-tip {
+  position: fixed;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  color: rgb(0 0 0 / 65%);
+  font: 500 14px/1.4 system-ui;
+  text-align: center;
+  text-wrap: balance;
+  pointer-events: none;
+  user-select: none;
+}
+.rain-tip.dismissed { opacity: 0; }
+@media (max-height: 600px) {
+  #compass { top: 0; scale: .8; transform-origin: left center; }
+  .rain-tip { top: 60px; font-size: 13px; }
+}
+.throttle {
+  position: fixed;
+  transform: translate(-50%, -50%);
+  width: 20px;
+  height: 144px;
+  padding: 10px 0;
+  border-radius: 12px;
+  background: #fffdf3ed;
+  box-shadow: 0 3px 14px #253b3833;
+  pointer-events: none;
+}
+.throttle span {
+  display: block;
+  margin: auto;
+  width: 4px;
+  height: 100%;
+  border-radius: 4px;
+  background: linear-gradient(to top, #14575b var(--rate), #253b3826 var(--rate));
+  position: relative;
+}
+.throttle span::after {
+  content: "";
+  position: absolute;
+  bottom: var(--rate);
+  left: 50%;
+  transform: translate(-50%, 50%);
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #14575b;
+  border: 2px solid #fffdf3;
+}
+@media (prefers-reduced-motion: no-preference) {
+  body.pour:has([data-sun].shining)::before {
+    background: white;
+    animation: sunlight 1.6s ease-in-out;
+  }
+  .rain-tip { transition: opacity .6s ease-out; }
+  body:not(.loading) .pour-stage:not(.raining) ~ .pour-panel .rain-tip:not(.dismissed) {
+    animation: rain-pulse 3s ease-in-out 4s infinite;
+  }
+}
+@keyframes sunlight {
+  0%, 100% { opacity: 0; }
+  50% { opacity: .55; }
+}
+@keyframes rain-pulse {
+  50% { color: rgb(0 0 0 / 44%); }
+}
 .pour-panel p {
   position: fixed;
   inset: auto 12px var(--bottom);
@@ -130,7 +262,7 @@ body.pour {
 #gallery button {
   display: block;
   width: 100%;
-  text-align: left;
+  text-align: start;
   border-radius: 12px;
   padding: 10px 12px;
   font-size: 14px;
@@ -149,13 +281,35 @@ body.pour {
   border-radius: 14px;
 }
 #settings strong { display: block; margin-bottom: 6px; }
-#settings label, .streets {
+#settings select {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid #253b3838;
+  border-radius: 8px;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+#settings .tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 0 10px;
+  border-bottom: 1px solid #253b3822;
+  margin-bottom: 4px;
+}
+.tools span { margin-right: auto; }
+#settings .tools button { padding: 10px 8px; }
+#settings .tools button:hover { background: #e1efe8; }
+#settings .tools button[aria-pressed="true"] { color: white; background: #14575b; }
+#settings label {
+  cursor: pointer;
+  gap: 18px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   min-height: 44px;
 }
-#settings label { cursor: pointer; }
 #settings input {
   appearance: none;
   cursor: pointer;
@@ -176,17 +330,6 @@ body.pour {
 }
 #settings input:checked { background: #14575b; }
 #settings input:checked::before { transform: translateX(15px); }
-.streets {
-  border-top: 1px solid #253b3822;
-  margin-top: 6px;
-  padding-top: 12px;
-}
-.streets div {
-  display: flex;
-  padding: 2px;
-  border-radius: 99px;
-  background: #efeee4;
-}
 :where(.pour-panel, .destinations) button {
   border-radius: 99px;
   border: none;
@@ -196,7 +339,6 @@ body.pour {
   cursor: pointer;
   background: transparent;
 }
-.pour-panel button[aria-pressed="true"] { color: #fff; background: #14575b; }
 .pour-panel > button {
   display: inline-grid;
   place-items: center;
@@ -207,23 +349,18 @@ body.pour {
   background: #fffdf3ed;
   box-shadow: 0 4px 16px #67461122;
 }
-.pour-panel [data-sun] { color: #a55d10; }
-.pour-panel:has(:popover-open) [popovertarget] { color: white; background: #14575b; }
+.pour-panel:has(:popover-open) [popovertarget],
+.pour-panel [data-sun].shining { color: white; background: #14575b; }
+.pour-panel [data-sun]:disabled { opacity: 0; visibility: hidden; pointer-events: none; }
 @media (hover: hover) {
   .pour .mapboxgl-ctrl-geocoder:hover:not(:focus-within),
   .pour-panel:not(:has(:popover-open)) [popovertarget]:hover,
-  .pour-panel [aria-pressed="false"]:hover {
+  .pour-panel [data-sun]:not(.shining):hover {
     background: #e1efe8;
   }
-}
-.pour-panel [data-sun]:hover, .pour-panel [data-sun].shining {
-  background: #ffebac;
-  box-shadow: 0 0 26px #ffc349aa;
 }
 @media (prefers-reduced-motion: no-preference) {
   .pour .mapboxgl-ctrl-geocoder { transition: width .18s ease-out, background-color .15s; }
   .shining svg { transition: transform 1.6s ease-out; transform: rotate(180deg); }
-}
-@media (max-width: 370px) {
-  .pour-panel [data-street] { padding: 10px 9px; }
+  .pour-panel [data-sun] { transition: opacity .45s ease, visibility .45s; }
 }

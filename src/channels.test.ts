@@ -1,7 +1,22 @@
 import { expect, it } from "vitest";
-import { shoreDistance } from "./channels";
+import { catchment, channelWidth, shoreDistance } from "./channels";
 import { crestDistance, fallsElevation, riverHead } from "./niagara";
 import { decks } from "./spans";
+
+it("keeps Swiss overview rivers narrow even for large catchments", () => {
+  const regional = channelWidth(2.6, 1480);
+  expect(regional).toBeLessThan(.25);
+  expect(regional).toBeGreaterThan(0);
+  expect(channelWidth(2.6, 20)).toBe(2.6);
+  expect(channelWidth(.6, 20)).toBe(.6);
+});
+
+it("widens the receiving channel where tributaries meet without wrapping the grid", () => {
+  const area = catchment(Float32Array.of(5, 4, 5, 3, 2, 3, 2, 1, 2), 3);
+  expect(area[4]).toBeGreaterThan(area[1]);
+  expect(area[7]).toBe(9);
+  expect(catchment(new Float32Array(9), 3).every(a => a === 1)).toBe(true);
+});
 
 it("keeps the upper river south of Horseshoe and east of American Falls", () => {
   for (const [lng, lat, height] of [

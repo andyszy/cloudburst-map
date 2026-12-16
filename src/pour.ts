@@ -1,13 +1,19 @@
 import mapboxgl, { type Map as CityMap } from "mapbox-gl";
 import * as T from "three";
+import { CONTOUR_STEP_COUNT, getContourColor } from "./terrain";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Basin } from "./basin";
 import { loadChannels, readChannels } from "./channels";
 import { createStorm } from "./storm";
+import { createSpray } from "./spray";
+import { detailedWaterways } from "./waterways";
 import { crestDistance, fallsElevation, nearFalls, riverHead } from "./niagara";
 import { decks } from "./spans";
 import { curtain, fallsMaterial } from "./falls";
 import "./pour.css";
+import { localize, text } from "./i18n";
+import { craters, placeName } from "./oahu";
+import { updateNormals } from "./heightfield";
 
 const span = 224;
 const n = span + 1;
@@ -18,10 +24,78 @@ const margin = 56;
 const atlasSpan = span + 2 * margin;
 const atlasN = atlasSpan + 1;
 const size = 1535;
+const minZoom = 2.4;
+// Streets omits summits at overview zooms. Prefer the highest visible landmarks.
+const overviewPeaks: [string, number, number][] = [
+  ["Everest", 86.925, 27.988],
+  ["K2", 76.515, 35.881],
+  ["Kangchenjunga", 88.148, 27.703],
+  ["Aconcagua", -70.011, -32.653],
+  ["Ojos del Salado", -68.541, -27.109],
+  ["Monte Pissis", -68.8, -27.755],
+  ["Denali", -151.007, 63.069],
+  ["Mount Logan", -140.405, 60.567],
+  ["Kilimanjaro", 37.355, -3.076],
+  ["Pico de Orizaba", -97.269, 19.03],
+  ["Elbrus", 42.44, 43.35],
+  ["Dykh-Tau", 43.13, 43.05],
+  ["Shkhara", 43.112, 43.0],
+  ["Mount Kenya", 37.308, -.152],
+  ["Mount Stanley", 29.872, .386],
+  ["Vinson Massif", -85.617, -78.525],
+  ["Puncak Jaya", 137.158, -4.078],
+  ["Mont Blanc", 6.865, 45.833],
+  ["Puncak Mandala", 140.289, -4.709],
+  ["Puncak Trikora", 138.681, -4.262],
+  ["Mount Tyree", -85.95, -78.4],
+  ["Mount Shinn", -85.724, -78.433],
+  ["Mount Whitney", -118.292, 36.578],
+  ["Mount Kosciuszko", 148.263, -36.456],
+];
+function attachCompass(orbit: OrbitControls) {
+  const button = document.querySelector<HTMLButtonElement>("#compass")!;
+  const cross = button.querySelector("g")!;
+  const north = button.querySelector("text")!;
+  const sync = () => {
+    const angle = orbit.getAzimuthalAngle();
+    const tilt = Math.cos(orbit.getPolarAngle());
+    // Project the cross onto the relief plane, but keep the letter upright.
+    cross.setAttribute("transform", `scale(1 ${tilt}) rotate(${T.MathUtils.radToDeg(angle)})`);
+    const x = Math.sin(angle), y = -Math.cos(angle) * tilt;
+    const offset = 24 + 9 / Math.hypot(x, y);
+    north.setAttribute("transform", `translate(${x * offset} ${y * offset})`);
+  };
+  orbit.addEventListener("change", sync);
+  sync();
+  button.hidden = false;
+  let start = 0, last = 0, dragged = false;
+  button.onpointerdown = e => {
+    if (!e.isPrimary || e.button !== 0) return;
+    button.setPointerCapture(e.pointerId);
+    start = last = e.clientX;
+    dragged = false;
+  };
+  button.onpointermove = e => {
+    if (!button.hasPointerCapture(e.pointerId)) return;
+    if (!dragged && Math.abs(e.clientX - start) < 3) return;
+    dragged = true;
+    orbit.rotateLeft((last - e.clientX) * Math.PI / 180);
+    last = e.clientX;
+  };
+  button.onclick = e => {
+    if (!dragged || !e.detail) orbit.rotateLeft(orbit.getAzimuthalAngle());
+  };
+  button.onkeydown = e => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    orbit.rotateLeft((e.key === "ArrowLeft" ? 1 : -1) * Math.PI / 12);
+  };
+}
+
 function prepare(map: CityMap) {
   Object.assign(map.getContainer().style, { width: `${size}px`, height: `${size}px` });
   map.resize();
-  map.jumpTo({ bearing: 0, pitch: 0, zoom: T.MathUtils.clamp(map.getZoom(), 10, 17) });
+  map.jumpTo({ bearing: 0, pitch: 0, zoom: T.MathUtils.clamp(map.getZoom(), minZoom, 17) });
   map.addSource("relief", {
     type: "raster-dem", url: "mapbox://mapbox.mapbox-terrain-dem-v1", tileSize: 512, maxzoom: 14,
   });
@@ -29,6 +103,9 @@ function prepare(map: CityMap) {
   map.setTerrain({ source: "relief", exaggeration: 0.001 });
   const channelsReady = loadChannels(map);
   for (const layer of map.getStyle().layers) {
+    if (layer.type === "line" && layer["source-layer"] === "waterway" && layer.source !== "relief-streets") {
+      map.setLayoutProperty(layer.id, "visibility", "none");
+    }
     if (layer.type === "symbol") map.setLayoutProperty(layer.id, "visibility", "none");
     if (layer.type === "fill" && layer["source-layer"] === "water" && layer.source !== "relief-streets") {
       map.setPaintProperty(layer.id, "fill-color", "#50b5c4");
@@ -44,7 +121,7 @@ function prepare(map: CityMap) {
 }
 
 async function sample(map: CityMap, channelsReady: () => boolean, signal: AbortSignal) {
-  await new Promise<void>((resolve, reject) => {
+  const readyMap = new Promise<void>((resolve, reject) => {
     const cleanup = () => {
       map.off("render", ready);
       clearTimeout(timer);
@@ -65,33 +142,47 @@ async function sample(map: CityMap, channelsReady: () => boolean, signal: AbortS
     signal.addEventListener("abort", cancel);
     map.triggerRepaint();
   });
+  const [, detailed] = await Promise.all([readyMap, detailedWaterways(map, signal)]);
   const bed = new Float32Array(atlasN * atlasN);
-  const point = (x: number, y: number) => map.unproject([1 + x * (size - 2) / atlasSpan, 1 + y * (size - 2) / atlasSpan]);
+  // The source map is north-up, unpitched Mercator. Unproject each axis once
+  // rather than raycasting against Mapbox terrain for all 113,569 samples.
+  const step = (size - 2) / atlasSpan;
+  const longitude = Array.from({ length: atlasN }, (_, i) => map.unproject([1 + i * step, size / 2]).lng);
+  const latitude = Array.from({ length: atlasN }, (_, i) => map.unproject([size / 2, 1 + i * step]).lat);
+  const point = (x: number, y: number) => new mapboxgl.LngLat(longitude[x], latitude[y]);
+  const samplePoint = point(0, 0);
+  const options = { exaggerated: false };
   let slice = performance.now();
   for (let i = 0; i < bed.length; i++) {
-    if (i % (8 * atlasN) === 0 && performance.now() - slice > 7) {
+    if (i % (4 * atlasN) === 0 && performance.now() - slice > 3) {
       await new Promise(requestAnimationFrame);
       signal.throwIfAborted();
       slice = performance.now();
     }
-    const h = map.queryTerrainElevation(point(i % atlasN, Math.floor(i / atlasN)), { exaggerated: false });
+    samplePoint.lng = longitude[i % atlasN];
+    samplePoint.lat = latitude[Math.floor(i / atlasN)];
+    const h = map.queryTerrainElevation(samplePoint, options);
     if (h == null || !Number.isFinite(h)) throw new Error("No terrain here. Try a different map view.");
     bed[i] = h;
   }
   const width = point(margin, atlasSpan / 2).distanceTo(point(margin + span, atlasSpan / 2));
   const scale = 3 * span / width;
-  const { streets, rivers, lakes, offshore, bridges } = readChannels(map, atlasN, size);
+  await new Promise(requestAnimationFrame);
+  signal.throwIfAborted();
+  const { rivers, lakes, offshore, bridges, streams } = readChannels(map, atlasN, size, bed, width / span, detailed);
+  await new Promise(requestAnimationFrame);
+  signal.throwIfAborted();
+  const channels = new T.CanvasTexture(streams);
   const bounds = map.getBounds();
-  const niagara = bounds && bounds.getWest() < -79.066 && bounds.getEast() > -79.081 &&
+  const niagara = map.getZoom() >= 10 && bounds && bounds.getWest() < -79.066 && bounds.getEast() > -79.081 &&
     bounds.getSouth() < 43.088 && bounds.getNorth() > 43.075;
   const distance = niagara ? new Float32Array(bed.length).fill(1000) : null;
-  for (let i = 0; i < bed.length; i++) {
-    if (distance && lakes[i] > 0.5) {
+  if (distance) for (let i = 0; i < bed.length; i++) {
+    if (lakes[i] > 0.5) {
       const { lng, lat } = point(i % atlasN, Math.floor(i / atlasN));
       distance[i] = crestDistance(lng, lat);
       bed[i] = fallsElevation(distance[i], bed[i]);
     }
-    streets[i] *= 1 - Math.max(rivers[i], lakes[i]);
   }
   const head = distance && riverHead(atlasN, lakes, bed, distance);
   const brink = distance?.map(d => Math.max(0, 1 - Math.abs(d) / 45));
@@ -103,20 +194,52 @@ async function sample(map: CityMap, channelsReady: () => boolean, signal: AbortS
   const print = new T.CanvasTexture(map.getCanvas());
   print.colorSpace = T.SRGBColorSpace;
   print.anisotropy = 8;
+  const labelPoint = (lng: number, lat: number) => {
+    const p = map.project([lng, lat]);
+    return { x: (p.x - 1) * atlasSpan / (size - 2), y: (p.y - 1) * atlasSpan / (size - 2) };
+  };
+  function lineAnchor(line: number[][]) {
+    const middle = Math.floor(line.length / 2);
+    if (line.length % 2) return line[middle];
+    const [x, y] = line[middle - 1], [u, v] = line[middle];
+    return [(x + u) / 2, (y + v) / 2];
+  }
   const labels = ["place_label", "natural_label"]
     .flatMap(sourceLayer => map.querySourceFeatures("relief-streets", { sourceLayer }))
     .flatMap(({ properties, geometry }) => {
-      if (geometry.type !== "Point" || !properties?.name) return [];
+      if (!properties?.name) return [];
+      const water = ["river", "stream", "water", "sea", "ocean"].includes(properties.class);
       const peak = properties.class === "peak" ||
         (properties.class === "landform" && properties.maki === "mountain");
-      if (!peak && !["settlement_subdivision", "settlement"].includes(properties.class)) return [];
-      const [lng, lat] = geometry.coordinates;
-      const p = map.project([lng, lat]);
-      const x = (p.x - 1) * atlasSpan / (size - 2), y = (p.y - 1) * atlasSpan / (size - 2);
-      if (x < 0 || x > atlasSpan || y < 0 || y > atlasSpan) return [];
-      return [{ name: String(properties.name), peak, x, y, rank: Number(properties.symbolrank ?? properties.filterrank ?? 20) }];
-    }).sort((a, b) => a.rank - b.rank);
-  return { bed, print, scale, streets, lakes, rivers, offshore, labels, head, brink, deck, sheet,
+      const country = properties.class === "country";
+      if (!water && !country && !peak && !["settlement_subdivision", "settlement"].includes(properties.class)) return [];
+      const anchors = geometry.type === "Point" ? [geometry.coordinates] :
+        water && geometry.type === "LineString" ? [lineAnchor(geometry.coordinates)] :
+        water && geometry.type === "MultiLineString" ? geometry.coordinates.map(lineAnchor) : [];
+      const neighborhood = properties.class === "settlement_subdivision";
+      const elevation = peak ? Number(properties.elevation_m ?? 0) : 0;
+      const rank = Number(properties.symbolrank ?? properties.filterrank ?? 20);
+      return anchors.flatMap(([lng, lat]) => {
+        const { x, y } = labelPoint(lng, lat);
+        if (x < 0 || x > atlasSpan || y < 0 || y > atlasSpan) return [];
+        const name = placeName(String(properties.name), lng, lat);
+        return [{ name, peak, water, country, neighborhood, x, y, elevation, rank }];
+      });
+    }).sort((a, b) => a.rank - b.rank || b.elevation - a.elevation);
+  if (map.getZoom() >= 10) {
+    for (const [name, lng, lat] of craters) {
+      const { x, y } = labelPoint(lng, lat);
+      if (x < 0 || x > atlasSpan || y < 0 || y > atlasSpan) continue;
+      if (labels.some(label => label.peak && label.name === name)) continue;
+      labels.unshift({ name, x, y, water: false, country: false, peak: true, neighborhood: false, rank: 0, elevation: 0 });
+    }
+  }
+  const summits = overviewPeaks.map(([name, lng, lat]) => ({
+    name, ...labelPoint(lng, lat), water: false, country: false, peak: true, neighborhood: false, rank: 0, elevation: 0,
+  }));
+  const continentalLabels = labels.filter(label => label.country && label.rank <= 3).concat(summits);
+  const regionalLabels = summits.concat(labels.filter(label => !label.peak && !label.country));
+  return { bed, print, scale, lakes, rivers, offshore, labels, continentalLabels, regionalLabels, head, brink, deck, sheet, channels,
     center: mapboxgl.MercatorCoordinate.fromLngLat(map.getCenter()), zoom: map.getZoom() };
 }
 
@@ -141,13 +264,19 @@ function paperEdge(bed: Float32Array) {
   return g;
 }
 
-function liquid(print: T.Texture) {
+function liquid(print: T.Texture, field: T.Data3DTexture, channels: T.Texture) {
   return new T.ShaderMaterial({
-    uniforms: { paper: { value: print }, time: { value: 0 } },
+    uniforms: {
+      paper: { value: print }, field: { value: field }, channels: { value: channels },
+      time: { value: 0 }, stormLight: { value: 0 },
+      waterOrigin: { value: new T.Vector2() }, waterScale: { value: 1 },
+    },
     side: T.DoubleSide,
     vertexShader: `
       attribute float depth;
       attribute float permanent;
+      attribute float churn;
+      varying float turbulence;
       attribute vec2 flow;
       varying vec2 current;
       varying float base;
@@ -158,27 +287,49 @@ function liquid(print: T.Texture) {
       void main(){
         st = uv; p = position; norm = normal; d = depth;
         base = permanent;
+        turbulence = churn;
         current = flow;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
       }`,
     fragmentShader: `
       uniform sampler2D paper;
-      uniform float time;
+      uniform sampler2D channels;
+      uniform highp sampler3D field;
+      uniform float time, stormLight;
+      uniform vec2 waterOrigin;
+      uniform float waterScale;
+      varying float turbulence;
       varying vec2 current;
       varying float base;
       varying vec2 st;
       varying vec3 p;
       varying vec3 norm;
       varying float d;
+      // Integer frequencies keep the repeating noise seamless as the origin wraps.
+      vec4 waves(vec2 q) {
+        vec2 wind = mat2(2.,-1.,1.,2.) * q;
+        vec3 drift = vec3(wind - time*vec2(.006,.009), time*.018);
+        vec2 swell = vec2(texture(field,drift).r,texture(field,drift+.37).r)*2.-1.;
+        vec3 fine = vec3(wind*vec2(2.,6.) + swell*.025 - time*vec2(.016,.075), time*.052);
+        vec2 ripple = vec2(texture(field,fine).r,texture(field,fine+.53).r)*2.-1.;
+        return vec4(swell,ripple);
+      }
       void main(){
-        if (d < .025 && base < .22) discard;
-        float opticalDepth = d + base;
-        if (d < .025 && current.x < .02 && norm.y < .42) discard;
-        vec2 q = p.xz;
-        vec2 swell = sin(mat2(.63,-.36,.32,.54)*q + time * vec2(.9,-.7));
-        vec2 ripple = sin(q * 1.46 + time * vec2(2., -1.7) + 2.*swell + sin(q.yx * .74 + time));
-        vec3 N = normalize(norm + vec3(ripple.x, 0., ripple.y) * .036 + vec3(swell.x,0.,swell.y)*.045);
-        vec3 V = normalize(cameraPosition - p);
+        float stream = texture2D(channels,st).a;
+        if (d < .025 && base < .22 && stream < .28 && turbulence < .035) discard;
+        float opticalDepth = d + max(base,.36*stream);
+        if (d < .025 && current.x < .02 && norm.y < .42 && turbulence < .035) discard;
+        vec2 q = waterOrigin + p.xz * (waterScale / 256.);
+        float blend = smoothstep(.5,1.,waterScale);
+        vec4 motion = mix(waves(q*2.), waves(q), blend);
+        vec2 swell = motion.xy, ripple = motion.zw;
+        float froth = smoothstep(.06,.85,turbulence);
+        vec3 eddy = vec3(q*11. + ripple*.04, time*.066 + p.y*.035);
+        vec2 boil = vec2(texture(field,eddy).r, texture(field,eddy+.23).r)*2.-1.;
+        vec3 N = normalize(norm + vec3(ripple.x, 0., ripple.y) * .036 + vec3(swell.x,0.,swell.y)*.045
+                           + vec3(boil.x,0.,boil.y)*froth*.13);
+        // Orthographic sight lines are parallel across the entire slab.
+        vec3 V = transpose(mat3(viewMatrix)) * vec3(0.,0.,1.);
         vec3 R = reflect(-V, N);
         float f = pow(1. - clamp(dot(N,V), 0., 1.), 3.);
         vec3 floorInk = texture2D(paper, st + .012 * N.xz * min(1., d)).rgb;
@@ -186,19 +337,27 @@ function liquid(print: T.Texture) {
         vec3 water = mix(floorInk * vec3(.43,.87,.98), blue, .52 + .48 * (1.-exp(-1.7*opticalDepth)));
         vec3 sky = mix(vec3(.95,.78,.5), vec3(.29,.72,.96), smoothstep(.0,.55,R.y));
         water = mix(water, sky, .09 + .78 * f);
-        float sun = max(0.,dot(R,normalize(vec3(-.4,.72,-.54))));
-        water += vec3(1.,.91,.69) * (1.6*pow(sun,460.) + .13*pow(sun,32.));
-        water += vec3(.48,.87,.93) * (1.-smoothstep(.025,.095,opticalDepth)) * .52;
+        vec3 light = mix(vec3(-.4,.72,-.54), vec3(-.68,.48,-.36), stormLight);
+        float sun = max(0.,dot(R,normalize(light)));
+        float openWater = smoothstep(.65,2.,base);
+        float gleam = .18*pow(sun,125.) + .045*pow(sun,22.);
+        water += vec3(1.,.94,.81) * gleam * (1.-.68*openWater);
+        float glint = smoothstep(.38,.84,ripple.x + .32*swell.y - .18*ripple.y);
+        float surface = smoothstep(.05,.45,opticalDepth) * (1.-froth);
+        water += surface * (vec3(.016,.045,.055)*swell.x + vec3(.13,.19,.19)*glint);
+        water += vec3(.48,.87,.93) * (1.-smoothstep(.025,.095,opticalDepth)) * .24;
         float foam = current.x;
         float head = current.y;
         float speed = smoothstep(.0001,.004,fwidth(head)) * smoothstep(.5,1.5,base);
-        float wave = sin(head * 124. + time * 4. + 2.*swell.x + ripple.y);
-        float flecks = smoothstep(.0,.9,ripple.x * swell.y);
-        water += vec3(.32,.54,.57) * speed * pow(max(0.,wave),4.) * (.06 + .44*flecks);
+        float wave = texture(field,vec3(q*5. + swell*.024,head*2. + time*.067)).r;
+        water += vec3(.12,.21,.24) * speed * smoothstep(.56,.93,wave);
         if (foam > .01) {
           float bubbles = .6 + .2*ripple.x + .2*swell.y;
           water = mix(water, vec3(.8,.99,1.), smoothstep(.05,.95,foam)*bubbles);
         }
+        float white = mix(.08+.5*smoothstep(.05,.88,boil.x+.38*swell.y),
+                          .56+.27*boil.y, 1.-smoothstep(.55,.97,norm.y));
+        water = mix(water, vec3(.81,.98,1.), froth*white);
         gl_FragColor = vec4(water,1.);
         #include <colorspace_fragment>
       }`,
@@ -210,16 +369,14 @@ export async function createRelief(map: CityMap) {
   let request = new AbortController();
   let atlas = await sample(map, channelsReady, request.signal);
   const bed = new Float32Array(n * n);
-  const streets = new Float32Array(n * n);
   const lakes = new Float32Array(n * n);
-  const basin = new Basin(n, bed.slice(), lakes);
+  const basin = new Basin(n, bed, lakes);
   const scene = new T.Scene();
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
   renderer.localClippingEnabled = true;
   renderer.setPixelRatio(Math.min(2, devicePixelRatio));
   const canvas = renderer.domElement;
   canvas.className = "pour-stage";
-  canvas.setAttribute("aria-label", "Hold to grow a cloud, release for rain. Pan with two fingers or drag, pinch to zoom, right-drag to turn.");
   document.body.append(canvas);
   const camera = new T.OrthographicCamera(-100, 100, 100, -100, 1, 1000);
   let portrait = innerWidth < innerHeight;
@@ -241,6 +398,7 @@ export async function createRelief(map: CityMap) {
   orbit.minPolarAngle = 0.1;
   orbit.maxPolarAngle = 1.35;
   orbit.update();
+  attachCompass(orbit);
   let redraw = true;
   orbit.addEventListener("change", () => { redraw = true; });
   function resize() {
@@ -260,19 +418,30 @@ export async function createRelief(map: CityMap) {
   window.addEventListener("resize", resize);
 
   const g = new T.PlaneGeometry(span, span, span, span).rotateX(-Math.PI / 2);
-  for (let i = 0; i < bed.length; i++) g.attributes.position.setY(i, bed[i]);
-  g.computeVertexNormals();
-  const ground = new T.Mesh(g, new T.MeshStandardMaterial({ map: atlas.print, roughness: 1 }));
+  const ground = new T.Mesh(g, new T.MeshStandardMaterial({ map: atlas.print, roughness: 1, vertexColors: true }));
   const storm = createStorm(scene, g);
+  const spray = createSpray(scene, basin, storm.noise);
+  const outlets = new Float32Array(n * n);
   const surface = g.clone();
+  const tint = new T.BufferAttribute(new Float32Array(n * n * 3), 3);
+  g.setAttribute("color", tint);
+  const colors = Array.from({ length: CONTOUR_STEP_COUNT }, (_, i) => getContourColor(.65 * i / (CONTOUR_STEP_COUNT - 1)));
+  const paper = new T.Color(colors[0]);
+  const ramp = colors.map(stop => {
+    const color = new T.Color(stop);
+    return new T.Color(color.r / paper.r, color.g / paper.g, color.b / paper.b);
+  });
+  const shade = new T.Color();
   const depth = new T.BufferAttribute(basin.water, 1);
+  const churn = new T.BufferAttribute(basin.turbulence, 1);
+  surface.setAttribute("churn", churn);
   const permanent = new T.BufferAttribute(new Float32Array(n * n), 1);
   surface.setAttribute("permanent", permanent);
   const flow = new T.BufferAttribute(new Float32Array(n * n * 2), 2);
   surface.setAttribute("flow", flow);
-  let falling = false;
+  let falling = false, openWater = false;
   surface.setAttribute("depth", depth);
-  const pool = new T.Mesh(surface, liquid(atlas.print));
+  const pool = new T.Mesh(surface, liquid(atlas.print, storm.noise, atlas.channels));
   const bridges = new T.Mesh(atlas.deck, new T.MeshBasicMaterial({
     color: 0x95643c, side: T.DoubleSide,
     clippingPlanes: [new T.Vector3(1,0,0), new T.Vector3(-1,0,0), new T.Vector3(0,0,1), new T.Vector3(0,0,-1)]
@@ -282,7 +451,10 @@ export async function createRelief(map: CityMap) {
   scene.add(bridges, sheet);
   surface.setAttribute("uv", g.attributes.uv);
   const sun = new T.DirectionalLight(0xffeed0, 2.25);
-  sun.position.set(-90, 115, -75);
+  const daylight = new T.Vector3(-90, 115, -75);
+  const stormlight = new T.Vector3(-112, 80, -55);
+  sun.position.copy(daylight);
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const edge = new T.Mesh(paperEdge(basin.bed), new T.MeshStandardMaterial({ color: 0xc59152, side: T.DoubleSide }));
   scene.add(ground, edge, pool, sun, new T.HemisphereLight(0xfff9ee, 0xfac184, 1.75));
   const halo = new T.Mesh(new T.RingGeometry(3.9, 4.25, 64), new T.MeshBasicMaterial({
@@ -293,7 +465,12 @@ export async function createRelief(map: CityMap) {
   scene.add(halo);
   const panel = document.createElement("section");
   panel.className = "pour-panel";
-  panel.innerHTML = `<p role="status">Hold to grow a cloud · Release for rain</p>
+  panel.innerHTML = `<p role="status"></p>
+    <div class="elevation-key" role="group" aria-label="Elevation range">
+      <span></span><span></span>
+    </div>
+    <span class="rain-tip" aria-hidden="true"></span>
+    <div class="throttle" hidden aria-hidden="true"><span></span></div>
     <button popovertarget="settings" aria-label="Settings" title="Settings">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
         <path d="M3 7h3m6 0h9M3 17h9m6 0h3"/>
@@ -302,64 +479,108 @@ export async function createRelief(map: CityMap) {
     </button>
     <div id="settings" popover role="group" aria-labelledby="settings-title">
       <strong id="settings-title">Map settings</strong>
+      <div class="tools" role="group" aria-labelledby="tools-title">
+        <span id="tools-title">Tools</span>
+        <button value="burst" aria-pressed="true">Burst</button>
+        <button value="pour" aria-pressed="false">Pour</button>
+        <button value="soak" aria-pressed="false">Soak</button>
+      </div>
       <label>Place labels <input type="checkbox" role="switch" checked data-places></label>
       <label>Peak labels <input type="checkbox" role="switch" checked data-peaks></label>
-      <div class="streets" role="group" aria-label="Streets">
-        Streets
-        <div>
-          <button data-street="overlay" aria-pressed="true">Overlay</button>
-          <button data-street="grooves" aria-pressed="false">Grooves</button>
-        </div>
-      </div>
+      <label>Water labels <input type="checkbox" role="switch" checked data-water></label>
+      <label>Streets <input type="checkbox" role="switch" checked data-streets></label>
+      <label>Elevation
+        <select data-units>
+          <option value="m">Meters</option>
+          <option value="ft">Feet</option>
+        </select>
+      </label>
     </div>
-    <button data-sun aria-label="Dry the landscape" title="Dry the landscape">
+    <button data-sun disabled aria-label="Dry the landscape" title="Dry the landscape">
       <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
-        <circle cx="12" cy="12" r="4.5" fill="#ffcf60"/>
+        <circle cx="12" cy="12" r="4.5"/>
         <path d="M12 1v3m0 16v3M1 12h3m16 0h3M4.2 4.2l2.1 2.1m11.4 11.4 2.1 2.1m0-15.6-2.1 2.1M6.3 17.7l-2.1 2.1"/>
       </svg>
     </button>`;
   document.body.append(panel);
   const hint = panel.querySelector("p")!;
+  const units = panel.querySelector<HTMLSelectElement>("[data-units]")!;
+  const region = new Intl.Locale(navigator.language).maximize().region;
+  units.value = region === "US" || region === "LR" || region === "MM" ? "ft" : "m";
+  const legend = panel.querySelector<HTMLElement>(".elevation-key")!;
+  const endpoints = legend.querySelectorAll("span");
+  const number = new Intl.NumberFormat(navigator.language, { maximumFractionDigits: 0 });
+  legend.style.backgroundImage = `linear-gradient(to right, ${colors.join(",")})`;
+  let minElevation = Infinity, maxElevation = -Infinity;
+  function updateLegend() {
+    const factor = units.value === "ft" ? 1 / .3048 : 1;
+    endpoints[0].textContent = number.format(minElevation * factor);
+    endpoints[1].textContent = `${number.format(maxElevation * factor)} ${units.value}`;
+  }
+  units.onchange = updateLegend;
+  const rainTip = panel.querySelector<HTMLElement>(".rain-tip")!;
+  localize(rainTip);
+  localize(canvas);
   const sunshine = panel.querySelector<HTMLButtonElement>("[data-sun]")!;
   let drying = 0;
   let continuous = false;
   let pointer: number | null = null;
   let keyboard = false;
   let wet = false;
+  let surfaceDirty = false;
   let strength = 0;
-  let grooves = false;
+  let soakTicks = 0;
+  const fadeTicks = 28;
+  // Rain depth scales quadratically; 35% yields about half the rain of 50%.
+  const defaultSoak = .35;
+  let soakRate = defaultSoak;
+  let throttle: PointerEvent | undefined;
+  let soakStarted = 0;
+  const gauge = panel.querySelector<HTMLElement>(".throttle")!;
+  const tools = panel.querySelectorAll<HTMLButtonElement>(".tools button");
+  let tool = tools[0].value;
+  function selectTool(button: HTMLButtonElement) {
+    tool = button.value;
+    for (const choice of tools) choice.setAttribute("aria-pressed", String(choice === button));
+    const tip = tool === "soak" ? text.soak : tool === "pour" ? text.pour : text.burst;
+    rainTip.textContent = tip;
+    canvas.setAttribute("aria-label", `${tip} — ${text.gestures}`);
+  }
+  for (const button of tools) button.onclick = () => selectTool(button);
+  selectTool(tools[0]);
   function sculpt() {
     for (let i = 0; i < bed.length; i++) {
-      basin.bed[i] = bed[i] - (grooves ? 0.68 * streets[i] : 0);
-      g.attributes.position.setY(i, basin.bed[i]);
+      g.attributes.position.setY(i, bed[i]);
     }
     g.attributes.position.needsUpdate = true;
-    g.computeVertexNormals();
+    updateNormals(g);
     g.computeBoundingSphere();
     edge.geometry.dispose();
     edge.geometry = paperEdge(basin.bed);
-    wet = true;
-  }
-  const roadLayers = map.getStyle().layers.filter(layer =>
-    layer.type !== "symbol" && "source-layer" in layer && layer["source-layer"] === "road" &&
-    layer.source !== "relief-streets" && map.getLayoutProperty(layer.id, "visibility") !== "none");
-  const streetButtons = panel.querySelectorAll<HTMLButtonElement>("[data-street]");
-  for (const button of streetButtons) {
-    button.onclick = () => {
-      grooves = button.dataset.street === "grooves";
-      bridges.visible = !grooves;
-      for (const other of streetButtons) other.setAttribute("aria-pressed", String(other === button));
-      for (const layer of roadLayers) map.setLayoutProperty(layer.id, "visibility", grooves ? "none" : "visible");
-      map.once("render", () => { if (!loading) atlas.print.needsUpdate = true; redraw = true; });
-      sculpt();
-    };
+    if (basin.draining) basin.route();
+    surfaceDirty = true;
   }
   const lettering = document.createElement("canvas");
   lettering.className = "relief-labels";
   document.body.append(lettering);
   const places = panel.querySelector<HTMLInputElement>("[data-places]")!;
   const peaks = panel.querySelector<HTMLInputElement>("[data-peaks]")!;
-  places.onchange = peaks.onchange = () => { redraw = true; };
+  const waterLabels = panel.querySelector<HTMLInputElement>("[data-water]")!;
+  places.onchange = peaks.onchange = waterLabels.onchange = () => { redraw = true; };
+  const streets = panel.querySelector<HTMLInputElement>("[data-streets]")!;
+  const roadLayers = map.getStyle().layers.filter(layer =>
+    layer.type !== "symbol" && "source-layer" in layer && layer["source-layer"] === "road" &&
+    map.getLayoutProperty(layer.id, "visibility") !== "none");
+  streets.onchange = () => {
+    bridges.visible = streets.checked;
+    for (const layer of roadLayers) {
+      map.setLayoutProperty(layer.id, "visibility", streets.checked ? "visible" : "none");
+    }
+    map.once("render", () => {
+      if (!loading) atlas.print.needsUpdate = true;
+      redraw = true;
+    });
+  };
   const ink = lettering.getContext("2d")!;
   function drawNames() {
     const dpr = renderer.getPixelRatio();
@@ -371,23 +592,36 @@ export async function createRelief(map: CityMap) {
     ink.clearRect(0, 0, innerWidth, innerHeight);
     ink.textAlign = "center";
     ink.font = "600 11px system-ui";
-    ink.letterSpacing = "1.1px";
     ink.lineJoin = "round";
     ink.lineWidth = 3;
     ink.strokeStyle = "rgba(255,248,219,.88)";
-    const placed: { x: number; y: number; w: number; h: number }[] = [];
+    const placed: { x: number; y: number; w: number; h: number; lines: string[]; peak: boolean; water: boolean; neighborhood: boolean }[] = [];
     const names = new Set<string>();
-    for (const label of atlas.labels) {
-      if (!(label.peak ? peaks : places).checked) continue;
+    const cityLimit = zoom < 10 ? Math.round(T.MathUtils.clamp(innerWidth * innerHeight / 45000, 6, 20)) : Infinity;
+    const continental = zoom < 4;
+    const peakLimit = zoom < 8 ? 2 : Math.round(T.MathUtils.clamp(3 + (zoom - 8) * 2, 3, 14));
+    const peakSpacing = Math.min(innerWidth, innerHeight) * .42 / Math.sqrt(peakLimit);
+    let cities = 0, summits = 0, waters = 0;
+    const waterLimit = zoom < 10 ? 3 : 6;
+    const waterFont = "italic 500 11px system-ui";
+    const candidates = continental ? atlas.continentalLabels : zoom < 8 ? atlas.regionalLabels : atlas.labels;
+    for (const label of candidates) {
+      if (!continental && label.country) continue;
+      if (label.peak && summits >= peakLimit) continue;
+      if (label.water && waters >= waterLimit) continue;
+      if (!(label.water ? waterLabels : label.peak ? peaks : places).checked) continue;
+      const city = !label.country && !label.peak && !label.neighborhood && !label.water;
+      if (city && cities >= cityLimit) continue;
       if (names.has(label.name)) continue;
       const u = (label.x - originX) / stride, v = (label.y - originY) / stride;
       if (u < 0 || v < 0 || u > span || v > span) continue;
       const h = basin.bed[Math.round(v) * n + Math.round(u)];
       const p = new T.Vector3(u - half, h, v - half).project(camera);
       const x = (p.x + 1) * innerWidth / 2, y = (1 - p.y) * innerHeight / 2;
-      ink.fillStyle = label.peak ? "#493318" : "#256351";
-      const text = label.peak ? `▲ ${label.name}` : label.name.toUpperCase();
-      const split = label.peak ? -1 : text.indexOf(" ");
+      if (label.peak && placed.some(b => b.peak && Math.hypot(x - b.x, y - b.y) < peakSpacing)) continue;
+      const text = label.peak ? `▲ ${label.name}` : label.country || label.water ? label.name : label.name.toUpperCase();
+      const split = label.peak ? text.indexOf(" (") : label.country || label.water ? -1 : text.indexOf(" ");
+      ink.font = label.water ? waterFont : label.country ? "600 15px system-ui" : "600 11px system-ui";
       const lines = text.length > 10 && split > 0 ? [text.slice(0, split), text.slice(split + 1)] : [text];
       const w = Math.max(...lines.map(line => ink.measureText(line).width)) / 2 + 5;
       const height = lines.length * 7;
@@ -395,13 +629,24 @@ export async function createRelief(map: CityMap) {
       const baseline = [y, y + 10, y - 10].find(row =>
         !placed.some(b => Math.abs(x - b.x) < w + b.w && Math.abs(row - b.y) < height + b.h + 3));
       if (baseline === undefined) continue;
+      placed.push({ x, y: baseline, w, h: height, lines, peak: label.peak, water: label.water, neighborhood: label.neighborhood });
+      if (label.water) waters++;
+      if (city) cities++;
+      if (label.peak) summits++;
+      names.add(label.name);
+    }
+    // Budget only collision-free neighborhoods, in Mapbox rank order. Leave sparse views alone.
+    let remaining = Math.max(5, Math.round(placed.filter(b => b.neighborhood).length * .6));
+    for (const { x, y, h, lines, peak, water, neighborhood } of placed) {
+      if (neighborhood && remaining-- <= 0) continue;
+      const country = continental && !peak;
+      ink.font = water ? waterFont : country ? "600 15px system-ui" : "600 11px system-ui";
+      ink.fillStyle = water ? "#145579" : peak ? "#493318" : country ? "#253b38" : "#256351";
       lines.forEach((line, i) => {
-        const row = baseline - height + 10 + 13 * i;
+        const row = y - h + 10 + 13 * i;
         ink.strokeText(line, x, row);
         ink.fillText(line, x, row);
       });
-      placed.push({ x, y: baseline, w, h: height });
-      names.add(label.name);
     }
   }
   const cellAt = (z: number) => (size - 2) / (atlasSpan * 512 * 2 ** z);
@@ -420,11 +665,19 @@ export async function createRelief(map: CityMap) {
   function crop(dx = 0, dy = 0, spacing = 1) {
     const cell = cellAt(atlas.zoom);
     const ratio = cellAt(zoom) / cell;
+    // Keep the large Mercator coordinates in JS doubles. Crossfade adjacent
+    // zoom levels so the waves stay anchored through pans and atlas swaps.
+    const waveCell = cellAt(Math.floor(zoom));
+    pool.material.uniforms.waterOrigin.value.set(
+      (center.x / (256 * waveCell)) % 1, (center.y / (256 * waveCell)) % 1);
+    pool.material.uniforms.waterScale.value = cellAt(zoom) / waveCell;
     originX = atlasSpan / 2 + (center.x - atlas.center.x) / cell - half * ratio;
     originY = atlasSpan / 2 + (center.y - atlas.center.y) / cell - half * ratio;
     stride = ratio;
     let low = Infinity, high = -Infinity;
     falling = false;
+    openWater = false;
+    spray.reset();
     for (let i = 0; i < bed.length; i++) {
       const x = T.MathUtils.clamp(originX + (i % n) * ratio, 0, atlasSpan - 0.0001);
       const y = T.MathUtils.clamp(originY + Math.floor(i / n) * ratio, 0, atlasSpan - 0.0001);
@@ -436,26 +689,57 @@ export async function createRelief(map: CityMap) {
       bed[i] = read(atlas.bed);
       low = Math.min(low, bed[i]);
       high = Math.max(high, bed[i]);
-      streets[i] = read(atlas.streets);
       lakes[i] = read(atlas.lakes);
       const river = read(atlas.rivers);
       const foam = atlas.brink ? read(atlas.brink) : 0;
       const head = atlas.head ? read(atlas.head) : 0;
+      if (i < n || i >= n * (n - 1) || i % n === 0 || i % n === span) {
+        const inward = i < n ? atlasN : i >= n * (n - 1) ? -atlasN : i % n === 0 ? 1 : -1;
+        // Sample along the channel, not a neighbouring mountain or bank.
+        const across = Math.abs(inward) === atlasN ? 1 : atlasN;
+        let upstream = Infinity;
+        if (river > .5) for (let offset = -5; offset <= 5; offset++) {
+          const k = j + inward * 4 + across * offset;
+          if (Math.abs(k % atlasN - j % atlasN) > 5 || atlas.rivers[k] < .5 || k < 0 || k >= atlas.bed.length) continue;
+          upstream = Math.min(upstream, atlas.bed[k]);
+        }
+        outlets[i] = river > .5 && upstream >= bed[i] - 1 ? .035 * river : 0;
+        if (outlets[i]) falling = true;
+      }
       flow.setXY(i, foam, head);
       if (foam || (lakes[i] > .5 && head > .01 && head < .99)) falling = true;
       cuts[i] = 1.2 * river + 0.45 * lakes[i];
-      permanent.setX(i, Math.max(0.36 * river, lakes[i] * (0.45 + 2.6 * (1 - Math.exp(-read(atlas.offshore) / 6)))));
+      permanent.setX(i, lakes[i] * (0.45 + 2.6 * (1 - Math.exp(-read(atlas.offshore) / 6))));
+      if (permanent.getX(i) > .22 || river > .28) openWater = true;
       g.attributes.uv.setXY(i, (1 + x * (size - 2) / atlasSpan) / size, 1 - (1 + y * (size - 2) / atlasSpan) / size);
     }
     // Normalize against the visible land only: a distant peak entering the
     // prefetch margin must not make the entire visible landscape jump.
-    const vertical = Math.min(atlas.scale / ratio, 45 / Math.max(1, high - low));
+    // Keep mountain ranges legible at continental scale (five cells per km of elevation).
+    const vertical = Math.min(Math.max(.005, atlas.scale / ratio), 45 / Math.max(1, high - low));
     bridges.scale.set(1 / stride, vertical, 1 / stride);
     bridges.position.set(-originX / stride - half, -low * vertical, -originY / stride - half);
     sheet.scale.copy(bridges.scale);
     sheet.position.copy(bridges.position);
     flow.needsUpdate = true;
-    for (let i = 0; i < bed.length; i++) bed[i] = (bed[i] - low) * vertical - cuts[i];
+    // Blend the Onion Map bands before cutting channels. Don't amplify tiny DEM variations on flats.
+    const colorRange = Math.max(70, high - low);
+    const colorScale = (ramp.length - 1) / colorRange;
+    if (low !== minElevation || high !== maxElevation) {
+      minElevation = low;
+      maxElevation = high;
+      legend.hidden = high - low < 1;
+      legend.style.backgroundSize = `${100 * colorRange / Math.max(1, high - low)}% 6px`;
+      updateLegend();
+    }
+    for (let i = 0; i < bed.length; i++) {
+      const level = (bed[i] - low) * colorScale;
+      const band = Math.min(Math.floor(level), ramp.length - 2);
+      shade.lerpColors(ramp[band], ramp[band + 1], level - band);
+      tint.setXYZ(i, shade.r, shade.g, shade.b);
+      bed[i] = (bed[i] - low) * vertical - cuts[i];
+    }
+    tint.needsUpdate = true;
     if (wet && lastScale) basin.reframe(dx, dy, spacing, vertical / lastScale);
     lastScale = vertical;
     permanent.needsUpdate = true;
@@ -464,6 +748,11 @@ export async function createRelief(map: CityMap) {
     redraw = true;
   }
   crop();
+  // Keep the grid up until Three.js has actually drawn the replacement terrain.
+  const onRendered: (() => void)[] = [];
+  function terrainReady() {
+    return new Promise<void>(resolve => onRendered.push(resolve));
+  }
   async function refresh(place?: [number, number], placeZoom = 14.8) {
     if (place) {
       request.abort();
@@ -479,22 +768,39 @@ export async function createRelief(map: CityMap) {
     try {
       map.jumpTo({ center: next.toLngLat(), zoom: level });
       const patch = await sample(map, channelsReady, signal);
-      if (signal.aborted) { patch.print.dispose(); patch.deck.dispose(); patch.sheet.dispose(); return; }
+      // Upload the Retina map before the mesh swap so the two costs don't
+      // land in the same pan frame.
+      if (!place && !signal.aborted) {
+        renderer.initTexture(patch.print);
+        await new Promise(requestAnimationFrame);
+      }
+      if (signal.aborted) { patch.print.dispose(); patch.deck.dispose(); patch.sheet.dispose(); patch.channels.dispose(); return; }
       atlas.print.dispose();
+      atlas.channels.dispose();
       atlas.deck.dispose();
       atlas.sheet.dispose();
       atlas = patch;
+      pool.material.uniforms.channels.value = patch.channels;
       bridges.geometry = patch.deck;
       sheet.geometry = patch.sheet;
       ground.material.map = pool.material.uniforms.paper.value = patch.print;
       if (place) {
+        release();
+        center = desired = patch.center;
+        zoom = desiredZoom = patch.zoom;
+        soakTicks = 0;
         storm.reset();
         basin.clear();
+        wet = false;
+        drying = 0;
+        sunshine.classList.remove("shining");
+        sunshine.disabled = true;
         frameRelief();
         orbit.update();
       }
       advance(true);
       hint.textContent = "";
+      if (place) await terrainReady();
     } catch (error) {
       if (!signal.aborted) {
         failed = true;
@@ -510,7 +816,7 @@ export async function createRelief(map: CityMap) {
       navigation = false;
       desired = new mapboxgl.MercatorCoordinate(desired.x + orbit.target.x * cell,
         T.MathUtils.clamp(desired.y + orbit.target.z * cell, 0.001, 0.999));
-      desiredZoom = T.MathUtils.clamp(desiredZoom + Math.log2(camera.zoom), 10, 17);
+      desiredZoom = T.MathUtils.clamp(desiredZoom + Math.log2(camera.zoom), minZoom, 17);
       camera.position.sub(orbit.target);
       orbit.target.set(0, 6, 0);
       camera.position.add(orbit.target);
@@ -589,12 +895,30 @@ export async function createRelief(map: CityMap) {
   }
   let press: PointerEvent | undefined;
   let hold = 0;
+  function soak() {
+    storm.reset();
+    soakRate = defaultSoak;
+    soakTicks = 135;
+    rainTip.classList.add("dismissed");
+  }
+  function adjustRain(e: PointerEvent) {
+    if (!throttle) return;
+    soakRate = T.MathUtils.clamp(soakRate + (throttle.clientY - e.clientY) / 144, 0, 1);
+    throttle = e;
+    gauge.style.setProperty("--rate", `${Math.round(soakRate * 100)}%`);
+  }
   function release(dump = false) {
-    if (continuous) storm.reset();
+    if (throttle) {
+      if (!dump) soakTicks = 0;
+      else if (soakRate !== defaultSoak || performance.now() - soakStarted > 250) soakTicks = fadeTicks;
+      throttle = undefined;
+      gauge.hidden = true;
+    } else if (continuous) storm.reset();
     else if (pointer !== null || keyboard) {
       if (dump && halo.visible) {
         basin.burst(halo.position.x + half, halo.position.z + half, strength);
         storm.release(performance.now());
+        rainTip.classList.add("dismissed");
         wet = true;
       } else storm.reset();
     }
@@ -612,15 +936,31 @@ export async function createRelief(map: CityMap) {
   canvas.tabIndex = 0;
   sunshine.onclick = () => {
     release();
+    soakTicks = 0;
     storm.reset();
-    drying = matchMedia("(prefers-reduced-motion: reduce)").matches ? 1 : 144;
+    drying = reducedMotion.matches ? 1 : 144;
     sunshine.classList.add("shining");
     wet = true;
   };
   canvas.addEventListener("pointerdown", e => {
     if (!e.isPrimary) { release(); return; }
+    if (tool === "soak" && e.button === 0 && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+      aim(e);
+      if (!halo.visible) return;
+      halo.visible = false;
+      orbit.enablePan = false;
+      canvas.setPointerCapture(e.pointerId);
+      soak();
+      soakStarted = performance.now();
+      throttle = e;
+      gauge.hidden = false;
+      gauge.style.left = `${T.MathUtils.clamp(e.clientX, 30, innerWidth - 30)}px`;
+      gauge.style.top = `${T.MathUtils.clamp(e.clientY, 92, innerHeight - 92)}px`;
+      gauge.style.setProperty("--rate", `${soakRate * 100}%`);
+      return;
+    }
     // Capture before OrbitControls interprets Shift-drag as rotation.
-    if (e.shiftKey && e.button === 0) {
+    if ((e.shiftKey || (tool === "pour" && !e.ctrlKey && !e.metaKey)) && e.button === 0) {
       e.stopImmediatePropagation();
       canvas.setPointerCapture(e.pointerId);
       continuous = true;
@@ -633,6 +973,7 @@ export async function createRelief(map: CityMap) {
   canvas.onpointerdown = e => {
     if (!e.isPrimary) return;
     if (e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey) return;
+    if (tool === "soak") return;
     press = e;
     hold = window.setTimeout(() => {
       aim(e);
@@ -643,78 +984,112 @@ export async function createRelief(map: CityMap) {
     }, 260);
   };
   canvas.onpointermove = e => {
-    if (pointer === e.pointerId) aim(e);
+    if (throttle?.pointerId === e.pointerId) adjustRain(e);
+    else if (pointer === e.pointerId) aim(e);
     else if (press && Math.hypot(e.clientX - press.clientX, e.clientY - press.clientY) > 6) {
       clearTimeout(hold);
       press = undefined;
     }
   };
-  canvas.onpointerup = e => { if (e.pointerId === pointer || e.pointerId === press?.pointerId) release(true); };
+  canvas.onpointerup = e => {
+    if (e.pointerId === pointer || e.pointerId === press?.pointerId || e.pointerId === throttle?.pointerId) release(true);
+  };
   canvas.onlostpointercapture = canvas.onpointercancel = () => release();
   window.addEventListener("blur", () => release());
   window.addEventListener("keydown", e => {
     if (e.code !== "Space" || (e.target !== document.body && e.target !== canvas)) return;
     e.preventDefault();
+    if (e.repeat || pointer !== null || press || throttle) return;
+    if (tool === "soak") { soak(); return; }
+    continuous = tool === "pour";
     keyboard = halo.visible = true;
     halo.position.set(0, basin.bed[half * n + half], 0);
   });
   window.addEventListener("keyup", e => { if (e.code === "Space" && keyboard) release(true); });
 
-  let last = performance.now(), budget = 0;
+  let last = performance.now(), budget = 0, lastRender = 0;
   renderer.setAnimationLoop(now => {
     if (navigation || moving) advance();
-    budget += Math.min(0.08, (now - last) / 1000);
+    const elapsed = Math.min(0.08, (now - last) / 1000);
+    budget += elapsed;
     last = now;
     const active = (pointer !== null || keyboard) && halo.visible;
     const pouring = active && continuous;
-    if (!wet && !active && !redraw && !storm.active && !drying && !falling) {
+    const target = active || throttle ? 1 : 0;
+    const light = pool.material.uniforms.stormLight;
+    const changingLight = light.value !== target;
+    if (changingLight) {
+      const next = T.MathUtils.damp(light.value, target, target ? 4 : 2.5, elapsed);
+      light.value = reducedMotion.matches || Math.abs(next - target) < .002 ? target : next;
+      sun.position.lerpVectors(daylight, stormlight, light.value);
+      document.body.style.setProperty("--storm", String(light.value));
+    }
+    if (active) soakTicks = 0;
+    if (soakTicks) wet = true;
+    const drift = openWater && !reducedMotion.matches && now - lastRender >= 1000 / 24;
+    if (!drift && !changingLight && !wet && !active && !redraw && !storm.active && !drying && !falling && !spray.active) {
       budget = 0;
       return;
     }
     const namesChanged = redraw;
     redraw = false;
     const { x, z } = halo.position;
-    if (active && drying) {
+    if ((active || soakTicks) && drying) {
       drying = 0;
       sunshine.classList.remove("shining");
-      sun.intensity = 2.25;
     }
+    if (pouring) rainTip.classList.add("dismissed");
     if (pouring || drying) wet = true;
-    const update = wet && budget >= 1 / 90;
+    const update = surfaceDirty || (wet && budget >= 1 / 90);
     while (budget >= 1 / 90) {
       if (active) strength = Math.min(1, strength + 1 / (continuous ? 165 : 225));
       if (pouring) {
         basin.pour(x + half, z + half, 0.14 + 0.86 * strength);
       }
+      if (soakTicks) {
+        const rate = soakRate * Math.min(1, soakTicks / fadeTicks);
+        if (rate) basin.soak(.008 * rate * rate);
+        if (!throttle || soakTicks > fadeTicks) soakTicks--;
+      }
       if (drying) {
         const factor = (drying - 1) / drying;
         for (let i = 0; i < basin.water.length; i++) {
           basin.water[i] = Math.max(0, basin.water[i] * factor - 0.003);
+          basin.turbulence[i] *= .9;
+          basin.spill[i] *= .9;
+          basin.trickle[i] *= .94;
         }
         drying--;
-        sun.intensity = 2.25 + 1.5 * Math.sin(Math.PI * drying / 144);
         if (!drying) {
           basin.clear();
+          spray.reset();
           sunshine.classList.remove("shining");
         }
       } else if (wet) basin.step();
       budget -= 1 / 90;
     }
     if (update) {
-      wet = false;
+      surfaceDirty = false;
+      wet = basin.draining;
       for (let i = 0; i < bed.length; i++) {
         const d = basin.water[i];
         // Restore the local waterline above the carved bed without adding runoff.
-        surface.attributes.position.setY(i, basin.bed[i] + cuts[i] + d + 0.012);
-        if (d > 0.025) wet = true;
+        surface.attributes.position.setY(i, basin.bed[i] + Math.max(cuts[i], d) + 0.012);
+        if (d > 0.025 || basin.turbulence[i] > .01 || basin.spill[i] > .001) wet = true;
       }
-      surface.attributes.position.needsUpdate = depth.needsUpdate = true;
-      surface.computeVertexNormals();
+      surface.attributes.position.needsUpdate = depth.needsUpdate = churn.needsUpdate = true;
+      updateNormals(surface);
+      if (sunshine.disabled !== !wet) sunshine.disabled = !wet;
     }
-    storm.draw(now, halo.position, active, strength, pouring);
+    if (soakTicks) storm.soak(now, soakRate * Math.min(1, soakTicks / fadeTicks));
+    else storm.draw(now, halo.position, active, strength, pouring);
+    spray.draw(now, surface.getAttribute("position") as T.BufferAttribute, flow, outlets);
     pool.material.uniforms.time.value = now / 1000;
     renderer.render(scene, camera);
+    lastRender = now;
     if (namesChanged) drawNames();
+    if (onRendered.length) onRendered.splice(0).forEach(ready => requestAnimationFrame(ready));
   });
+  await terrainReady();
   return refresh;
 }

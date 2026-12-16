@@ -1,7 +1,44 @@
 import type { Map as CityMap } from "mapbox-gl";
 
 const source = "relief-streets";
-const layers = ["road", "waterway", "water"];
+const layers = ["waterway", "water"];
+
+// Keep the local ink weight at street scale. At regional scale, taper toward
+// a hairline instead of widening river centerlines by kilometers per cell.
+export function channelWidth(local: number, metersPerCell: number) {
+  return Math.min(local, .15 + 35 * local / metersPerCell);
+}
+
+// Accumulate the contributing area of each cell, in cells, from the high
+// ground down. Strict descent keeps flats from feeding back into themselves.
+export function catchment(bed: Float32Array, n: number) {
+  const area = new Float32Array(bed.length).fill(1);
+  const downstream = new Uint32Array(bed.length);
+  const incoming = new Uint8Array(bed.length);
+  for (let i = 0; i < bed.length; i++) {
+    const x = i % n;
+    let best = 0, next = i;
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const j = i + dz * n + dx;
+      if (x + dx < 0 || x + dx >= n || j < 0 || j >= bed.length) continue;
+      const grade = (bed[i] - bed[j]) * (dx && dz ? Math.SQRT1_2 : 1);
+      if (grade > best) { best = grade; next = j; }
+    }
+    downstream[i] = next;
+    if (next !== i) incoming[next]++;
+  }
+  // Process each cell once, as soon as all its tributaries have contributed.
+  const queue = new Uint32Array(bed.length);
+  let end = 0;
+  for (let i = 0; i < bed.length; i++) if (!incoming[i]) queue[end++] = i;
+  for (let k = 0; k < end; k++) {
+    const i = queue[k], next = downstream[i];
+    if (next === i) continue;
+    area[next] += area[i];
+    if (--incoming[next] === 0) queue[end++] = next;
+  }
+  return area;
+}
 
 // Distance to land in atlas cells. The atlas boundary isn't a shoreline.
 export function shoreDistance(water: Float32Array, n: number) {
@@ -31,15 +68,22 @@ export function loadChannels(map: CityMap) {
 }
 
 // Draw into cell-centred masks in the same flat projection sampled by the DEM.
-export function readChannels(map: CityMap, n: number, size: number) {
+export function readChannels(map: CityMap, n: number, size: number, bed: Float32Array, meters: number, detailed?: GeoJSON.Feature[]) {
   const bridges: { x: number; z: number }[][] = [];
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = n;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) throw new Error("Could not rasterize the street network.");
+  if (!ctx) throw new Error("Could not rasterize waterways.");
   ctx.lineCap = ctx.lineJoin = "round";
   const center = map.getCenter().lng;
   const scale = (n - 1) / (size - 2);
+  let area: Float32Array | undefined;
+  const detail = Math.min(1, Math.max(0, (map.getZoom() - 12) / .7));
+  const streams = document.createElement("canvas");
+  streams.width = streams.height = size;
+  const ink = streams.getContext("2d");
+  if (!ink) throw new Error("Could not draw stream widths.");
+  ink.lineCap = "round";
   const project = ([lng, lat]: number[]) => {
     const p = map.project([lng + 360 * Math.round((center - lng) / 360), lat]);
     return { x: (p.x - 1) * scale, z: (p.y - 1) * scale };
@@ -52,18 +96,53 @@ export function readChannels(map: CityMap, n: number, size: number) {
       else ctx.lineTo(x, y);
     }
   };
-  const [streets, rivers, lakes] = layers.map(layer => {
-    ctx.clearRect(0, 0, n, n);
-    for (const feature of map.querySourceFeatures(source, { sourceLayer: layer })) {
-      const props = feature.properties;
-      if (layer === "road" && props?.structure === "bridge") {
-        const g = feature.geometry;
-        if (g.type === "LineString") bridges.push(g.coordinates.map(project));
-        if (g.type === "MultiLineString") for (const line of g.coordinates) bridges.push(line.map(project));
+  const drawStream = (points: number[][], river: boolean) => {
+    area ??= catchment(bed, n);
+    let a = project(points[0]);
+    for (let k = 1; k < points.length; k++) {
+      const b = project(points[k]);
+      const steps = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 2);
+      for (let s = 0; s < steps; s++) {
+        const dx = (b.x - a.x) / steps, dz = (b.z - a.z) / steps;
+        const x = a.x + s*dx, z = a.z + s*dz;
+        if (x < -3 || z < -3 || x > n+2 || z > n+2) continue;
+        // The DEM thalweg may be a few samples away from the vector line.
+        let upstream = 1;
+        for (let v = -3; v <= 3; v++) for (let u = -3; u <= 3; u++) {
+          const px = Math.round(x + dx/2) + u, pz = Math.round(z + dz/2) + v;
+          if (px < 0 || px >= n || pz < 0 || pz >= n) continue;
+          upstream = Math.max(upstream, area[pz*n + px] / (1 + .16*(u*u + v*v)));
+        }
+        const km2 = upstream * meters * meters / 1e6;
+        const local = Math.min(river ? 2.6 : 1.45, (river ? .58 : .22) + .46 * Math.pow(km2, .38));
+        const width = channelWidth(local, meters) * (river ? 1 : detail);
+        ink.lineWidth = width / scale;
+        ink.beginPath();
+        ink.moveTo(1+x/scale, 1+z/scale);
+        ink.lineTo(1+(x+dx)/scale, 1+(z+dz)/scale);
+        ink.stroke();
       }
+      a = b;
+    }
+  };
+  for (const feature of map.querySourceFeatures(source, { sourceLayer: "road", filter: ["==", "structure", "bridge"] })) {
+    const g = feature.geometry;
+    if (g.type === "LineString") bridges.push(g.coordinates.map(project));
+    if (g.type === "MultiLineString") for (const line of g.coordinates) bridges.push(line.map(project));
+  }
+  const [rivers, lakes] = layers.map(layer => {
+    ctx.clearRect(0, 0, n, n);
+    const features = layer === "waterway" && detailed ? detailed : map.querySourceFeatures(source, { sourceLayer: layer });
+    for (const feature of features) {
+      const props = feature.properties;
+      const minor = layer === "waterway" && props?.class !== "river";
+      if (minor && !detail) continue;
       if (props?.structure === "tunnel" || props?.structure === "bridge") continue;
-      if (layer === "road" && !/^(motorway|trunk|primary|secondary|tertiary|street|street_limited|service|link|.*_link)$/.test(props?.class)) continue;
       const g = feature.geometry;
+      if (layer === "waterway") {
+        if (g.type === "LineString") drawStream(g.coordinates, props?.class === "river");
+        if (g.type === "MultiLineString") for (const line of g.coordinates) drawStream(line, props?.class === "river");
+      }
       ctx.beginPath();
       if (g.type === "LineString") path(g.coordinates);
       else if (g.type === "MultiLineString") g.coordinates.forEach(path);
@@ -72,12 +151,16 @@ export function readChannels(map: CityMap, n: number, size: number) {
       else continue;
       if (layer === "water") ctx.fill("evenodd");
       else {
-        ctx.lineWidth = layer === "road" ? 1.35 : props?.class === "river" ? 3.8 : 2.3;
+        ctx.globalAlpha = minor ? detail : 1;
+        ctx.lineWidth = channelWidth(minor ? 1.6 : 2.6, meters);
         ctx.stroke();
       }
     }
+    ctx.globalAlpha = 1;
     const pixels = ctx.getImageData(0, 0, n, n).data;
-    return Float32Array.from({ length: n * n }, (_, i) => pixels[i * 4 + 3] / 255);
+    const mask = new Float32Array(n * n);
+    for (let i = 0; i < mask.length; i++) mask[i] = pixels[i * 4 + 3] / 255;
+    return mask;
   });
-  return { streets, rivers, lakes, offshore: shoreDistance(lakes, n), bridges };
+  return { rivers, lakes, offshore: shoreDistance(lakes, n), bridges, streams };
 }
