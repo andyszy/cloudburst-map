@@ -23,6 +23,8 @@ Mapbox elevation reads run in short batches on the UI thread. A reusable Web Wor
 
 Land colors adapt to the visible elevation range, from pale cream in valleys to soft ochre on high ground. The lower-right scale shows the local range in feet or meters, initially based on browser locale. Change units under Map settings → Elevation.
 
+A quick drag coasts briefly on release. Grab the map to stop it, or pause before releasing for a precise stop. Reduced motion disables the glide. Trackpad scrolling uses the device's own inertia.
+
 The map preloads a wider, lower-detail terrain patch for long drags. It switches to this buffer before reaching the edge of the detailed view and restores full detail when navigation settles. The URL follows the settled view, not the hidden map used for preloading.
 
 Vertical exaggeration adjusts continuously as you pan or zoom, easing toward the new relief over roughly a second or two. Jumping to another place or enabling reduced motion applies the scale immediately.

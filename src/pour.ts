@@ -14,6 +14,7 @@ import "./pour.css";
 import { localize, text } from "./i18n";
 import { craters, placeName } from "./oahu";
 import { easeRelief, updateNormals } from "./heightfield";
+import { PanMomentum } from "./momentum";
 
 const span = 224;
 const n = span + 1;
@@ -694,8 +695,18 @@ export async function createRelief(map: CityMap) {
   const heights = new Float32Array(n * n);
   let vertical = 0, targetScale = 0, reliefDirty = false;
   let interacting = false, saveAfter = 0;
-  orbit.addEventListener("start", () => { interacting = true; });
-  orbit.addEventListener("end", () => { interacting = false; });
+  const momentum = new PanMomentum();
+  let sampledX = 0, sampledZ = 0;
+  orbit.addEventListener("start", () => {
+    interacting = true;
+    sampledX = orbit.target.x;
+    sampledZ = orbit.target.z;
+    momentum.start(performance.now());
+  });
+  orbit.addEventListener("end", () => {
+    interacting = false;
+    momentum.release(performance.now());
+  });
   function saveView() {
     const { lat, lng } = center.toLngLat().wrap();
     const hash = `#${zoom.toFixed(2)}/${lat.toFixed(6)}/${lng.toFixed(6)}`;
@@ -825,6 +836,7 @@ export async function createRelief(map: CityMap) {
   async function refresh(place?: [number, number], placeZoom = 14.8, wide = false) {
     visiting = !!place;
     if (place) {
+      momentum.stop();
       request.abort();
       if (reserve) disposePatch(reserve);
       reserve = undefined;
@@ -897,6 +909,7 @@ export async function createRelief(map: CityMap) {
       desiredZoom = T.MathUtils.clamp(desiredZoom + Math.log2(camera.zoom), minZoom, 17);
       camera.position.sub(orbit.target);
       orbit.target.set(0, 6, 0);
+      sampledX = sampledZ = 0;
       camera.position.add(orbit.target);
       camera.zoom = 1;
       camera.updateProjectionMatrix();
@@ -929,6 +942,12 @@ export async function createRelief(map: CityMap) {
     }
   }
   function navigate() {
+    if (interacting) {
+      if (camera.zoom !== 1) momentum.stop();
+      momentum.move(orbit.target.x - sampledX, orbit.target.z - sampledZ, performance.now());
+      sampledX = orbit.target.x;
+      sampledZ = orbit.target.z;
+    }
     failed = false;
     hint.textContent = "";
     navigation = true;
@@ -937,6 +956,7 @@ export async function createRelief(map: CityMap) {
   // WebKit on macOS can report a trackpad pinch as a cumulative GestureEvent.
   let nativeZoom = 0;
   canvas.addEventListener("gesturestart", e => {
+    momentum.stop();
     e.preventDefault();
     release();
     nativeZoom = 1;
@@ -955,6 +975,7 @@ export async function createRelief(map: CityMap) {
   // Precision trackpads send smooth pixel deltas for two-finger drags and
   // ctrl-wheel for pinches. Leave pinch and discrete mouse wheels to OrbitControls.
   canvas.addEventListener("wheel", e => {
+    momentum.stop();
     if (nativeZoom) {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -1023,6 +1044,7 @@ export async function createRelief(map: CityMap) {
     wet = true;
   };
   canvas.addEventListener("pointerdown", e => {
+    momentum.stop();
     if (!e.isPrimary) { release(); return; }
     if (tool === "soak" && e.button === 0 && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
       aim(e);
@@ -1075,12 +1097,18 @@ export async function createRelief(map: CityMap) {
     if (e.pointerId === pointer || e.pointerId === press?.pointerId || e.pointerId === throttle?.pointerId) release(true);
   };
   canvas.onlostpointercapture = canvas.onpointercancel = () => release();
-  window.addEventListener("blur", () => release());
+  canvas.addEventListener("pointercancel", () => momentum.stop(), true);
+  window.addEventListener("blur", () => {
+    momentum.stop();
+    interacting = false;
+    release();
+  });
   window.addEventListener("keydown", e => {
     if (e.code !== "Space" || (e.target !== document.body && e.target !== canvas)) return;
     e.preventDefault();
     if (e.repeat || pointer !== null || press || throttle) return;
     if (tool === "soak") { soak(); return; }
+    momentum.stop();
     continuous = tool === "pour";
     keyboard = halo.visible = true;
     halo.position.set(0, basin.bed[half * n + half], 0);
@@ -1089,6 +1117,15 @@ export async function createRelief(map: CityMap) {
 
   let last = performance.now(), budget = 0, lastRender = 0;
   renderer.setAnimationLoop(now => {
+    if (reducedMotion.matches) momentum.stop();
+    const glide = momentum.step(Math.min(50, now - last));
+    if (glide) {
+      const cell = cellAt(zoom);
+      desired = new mapboxgl.MercatorCoordinate(desired.x + glide.dx * cell,
+        T.MathUtils.clamp(desired.y + glide.dy * cell, .001, .999));
+      moving = true;
+      saveAfter = now + 180;
+    }
     if (navigation || moving) advance();
     if (saveAfter && now >= saveAfter && !interacting && !nativeZoom && !moving) {
       saveAfter = 0;
