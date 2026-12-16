@@ -31,7 +31,8 @@
         .loading #grid { transition: opacity .14s ease-out; }
         .loading .pour-stage, .loading .relief-labels { transition-delay: .12s; }
       }
-      #map { position: absolute; width: 1535px; height: 1535px; visibility: hidden; }
+      /* Keep the offscreen terrain source from widening Chrome's mobile viewport. */
+      #map { position: fixed; width: 1535px; height: 1535px; visibility: hidden; }
       #status { position: fixed; inset: 48% 0 auto; text-align: center; z-index: 5; pointer-events: none; }
     </style>
   </head>
