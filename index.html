@@ -1,80 +1,44 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-
-<head>
-<!-- Global site tag (gtag.js) - Google Analytics -->
-<script async src="https://www.googletagmanager.com/gtag/js?id=G-NG1PWE4B8K"></script>
-<script>
-  window.dataLayer = window.dataLayer || [];
-  function gtag(){dataLayer.push(arguments);}
-  gtag('js', new Date());
-
-  gtag('config', 'G-NG1PWE4B8K');
-</script>
-  
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
-  <meta name="description" content="">
-  <meta name="author" content="">
-  <meta property="og:type" content="website" />
-  <meta property="og:title" content="Onion Map: an urban topo map by Andy Szybalski" /> 
-  <meta property="og:image" content="https://andy.bigwhitebox.org/onionmap/social-thumbnail.jpg" />
-  <meta property="og:description" content="Shows topography, neighborhoods, and peaks, and deemphasizes streets" />
-  <meta property="og:url" content="https://andy.bigwhitebox.org/onionmap/" /> 
-  <meta property="og:app_id" content="https://andy.bigwhitebox.org/onionmap/" /> 
-  <meta property="fb:admins" content="10105508113862463"/>
-
-
-  <meta name="twitter:title" content="Onion Map: an urban topo map" /> 
-  <meta name="twitter:description" content="Shows topography, neighborhoods, and peaks, and deemphasizes streets" /> 
-  <meta name="twitter:url" content="https://andy.bigwhitebox.org/onionmap/" /> 
-  <meta name="twitter:image" content="https://andy.bigwhitebox.org/onionmap/social-thumbnail.jpg" /> 
-  <meta name="twitter:label1" content="by" /> 
-  <meta name="twitter:data1" content="Andy Szybalski" /> 
-  <meta name="twitter:site" content="@andyszy" /> 
-
-  <title>Onion Map</title>
-    <script src="https://ajax.googleapis.com/ajax/libs/jquery/3.5.1/jquery.min.js"></script>
-    <script src='https://api.tiles.mapbox.com/mapbox-gl-js/v1.11.1/mapbox-gl.js'></script>
-    <link href='https://api.tiles.mapbox.com/mapbox-gl-js/v1.11.1/mapbox-gl.css' rel='stylesheet' />
-    <link href='onionmap.css' rel='stylesheet' />
-</head>
-
-<body>
-	<script src="https://api.mapbox.com/mapbox-gl-js/plugins/mapbox-gl-geocoder/v4.5.1/mapbox-gl-geocoder.min.js"></script>
-	
-	<link
-	rel="stylesheet"
-	href="https://api.mapbox.com/mapbox-gl-js/plugins/mapbox-gl-geocoder/v4.5.1/mapbox-gl-geocoder.css"
-	type="text/css"
-	/>
-	<!-- Promise polyfill script required to use Mapbox GL Geocoder in IE 11 -->
-	<script src="https://cdn.jsdelivr.net/npm/es6-promise@4/dist/es6-promise.min.js"></script>
-	<script src="https://cdn.jsdelivr.net/npm/es6-promise@4/dist/es6-promise.auto.min.js"></script>
-
-	<div id='map' class='container'></div>
-	<div id="controls">
-		<div class="control" id='legend' class="showLegend">
-			<div id="legendIcon">Layers</div>
-			<div class="control" id="legendContent">
-				<section>
-					<div id="scaleLabel"><span class="subhead">Elevation</span> (m)</div>
-					<div id="scale"></div>
-				</section>
-				<section>
-					<div id="mapOptions" >
-						<span class="subhead">Show: </span>
-					</div>
-				</section>
-			</div>
-		</div>
-		<div class="control" id="about">
-			About Onion Map
-		</div>
-	</div>
-	
-	<script src="onionmap.js"></script>
-	
-	</div>
- </body>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="An urban topographic map showing elevation, neighborhoods, paths, streets, and peaks."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Onion Map: an urban topo map by Andy Szybalski" />
+    <meta
+      property="og:description"
+      content="Shows topography, neighborhoods, and peaks, and deemphasizes streets."
+    />
+    <meta property="og:image" content="/social-thumbnail.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Onion Map: an urban topo map" />
+    <meta
+      name="twitter:description"
+      content="Shows topography, neighborhoods, and peaks, and deemphasizes streets."
+    />
+    <meta name="twitter:image" content="/social-thumbnail.jpg" />
+    <meta name="twitter:label1" content="by" />
+    <meta name="twitter:data1" content="Andy Szybalski" />
+    <meta name="twitter:site" content="@andyszy" />
+    <title>Onion Map</title>
+  </head>
+  <body>
+    <main id="app">
+      <div id="map" aria-label="Interactive topographic map"></div>
+      <div
+        id="map-status"
+        class="om-status"
+        data-kind="loading"
+        role="status"
+        aria-live="polite"
+      >
+        Loading map…
+      </div>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
 </html>
