@@ -35,7 +35,7 @@ The Gallery button, destination names and subtitles, and rain hints use the firs
 
 Regional views such as the Rocky Mountains and Himalayas use exaggerated relief on the same 225 × 225 grid. Small islands and valleys can disappear at this scale. Below zoom 4, labels show major countries instead of cities. Below zoom 8, up to two summits are shown from a short hand-picked list per continent.
 
-Open Settings to toggle place labels, peak labels, water labels and streets independently. Blue italic names come from Mapbox Streets’ natural labels where available. The Streets switch also hides bridge decks without changing runoff. The sun fades in when rainwater collects and fades out when it is gone. Tap it to evaporate the water. Starting another storm interrupts the dry-out.
+Open Settings to toggle place labels, peak labels, water labels and streets independently. Cities use dark gray dots and names in their original case. Neighborhoods use green capitals. Blue italic names come from Mapbox Streets’ natural labels where available. The Streets switch also hides bridge decks without changing runoff. The sun fades in when rainwater collects and fades out when it is gone. Tap it to evaporate the water. Starting another storm interrupts the dry-out.
 
 Mapped water stays blue when the sun dries the rain. The darker blue away from shore is an artistic cue, not measured depth. Mapbox Bathymetry v2 describes ocean contours, not riverbeds at neighborhood scale. Where only stream centerlines are mapped, widths are estimated from the local DEM catchment, not surveyed banks. Between zoom 12 and 13, the app requests and caches extra zoom-13 Streets tiles so tributaries can fade gradually at wider scales.
 

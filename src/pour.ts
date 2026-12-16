@@ -668,7 +668,7 @@ export async function createRelief(map: CityMap) {
     ink.lineJoin = "round";
     ink.lineWidth = 1.5;
     ink.strokeStyle = "rgba(255,248,219,.88)";
-    const placed: { x: number; y: number; w: number; h: number; lines: string[]; peak: boolean; water: boolean; neighborhood: boolean }[] = [];
+    const placed: { x: number; y: number; w: number; h: number; lines: string[]; peak: boolean; water: boolean; neighborhood: boolean; dotX?: number }[] = [];
     const names = new Set<string>();
     const cityLimit = zoom < 10 ? Math.round(T.MathUtils.clamp(innerWidth * innerHeight / 45000, 6, 20)) : Infinity;
     const continental = zoom < 4;
@@ -692,17 +692,21 @@ export async function createRelief(map: CityMap) {
       const p = new T.Vector3(u - half, h, v - half).project(camera);
       const x = (p.x + 1) * innerWidth / 2, y = (1 - p.y) * innerHeight / 2;
       if (label.peak && placed.some(b => b.peak && Math.hypot(x - b.x, y - b.y) < peakSpacing)) continue;
-      const text = label.peak ? `▲ ${label.name}` : label.country || label.water ? label.name : label.name.toUpperCase();
-      const split = label.peak ? text.indexOf(" (") : label.country || label.water ? -1 : text.indexOf(" ");
+      const text = label.peak ? `▲ ${label.name}` : label.neighborhood ? label.name.toUpperCase() : label.name;
+      const split = label.peak ? text.indexOf(" (") : label.neighborhood ? text.indexOf(" ") : -1;
       ink.font = label.water ? waterFont : label.country ? "600 15px system-ui" : "600 11px system-ui";
       const lines = text.length > 10 && split > 0 ? [text.slice(0, split), text.slice(split + 1)] : [text];
-      const w = Math.max(...lines.map(line => ink.measureText(line).width)) / 2 + 5;
+      const w = Math.max(...lines.map(line => ink.measureText(line).width)) / 2 + (city ? 10 : 5);
       const height = lines.length * 7;
-      if (x < w || x > innerWidth - w || y < 42 || y > innerHeight - 80) continue;
-      const baseline = [y, y + 10, y - 10].find(row =>
-        !placed.some(b => Math.abs(x - b.x) < w + b.w && Math.abs(row - b.y) < height + b.h + 3));
-      if (baseline === undefined) continue;
-      placed.push({ x, y: baseline, w, h: height, lines, peak: label.peak, water: label.water, neighborhood: label.neighborhood });
+      if (y < 42 || y > innerHeight - 80) continue;
+      // Keep the city dot at its mapped position; try the name on either side.
+      const offset = city ? w - 4 : 0;
+      const positions = city ? [[x + offset, y], [x - offset, y]] : [[x, y], [x, y + 10], [x, y - 10]];
+      const position = positions.find(([cx, cy]) => cx >= w && cx <= innerWidth - w &&
+        !placed.some(b => Math.abs(cx - b.x) < w + b.w && Math.abs(cy - b.y) < height + b.h + 3));
+      if (!position) continue;
+      placed.push({ x: position[0], y: position[1], w, h: height, lines, peak: label.peak, water: label.water,
+        neighborhood: label.neighborhood, dotX: city ? x : undefined });
       if (label.water) waters++;
       if (city) cities++;
       if (label.peak) summits++;
@@ -710,11 +714,17 @@ export async function createRelief(map: CityMap) {
     }
     // Budget only collision-free neighborhoods, in Mapbox rank order. Leave sparse views alone.
     let remaining = Math.max(5, Math.round(placed.filter(b => b.neighborhood).length * .6));
-    for (const { x, y, h, lines, peak, water, neighborhood } of placed) {
+    for (const { x, y, h, lines, peak, water, neighborhood, dotX } of placed) {
       if (neighborhood && remaining-- <= 0) continue;
       const country = continental && !peak;
       ink.font = water ? waterFont : country ? "600 15px system-ui" : "600 11px system-ui";
-      ink.fillStyle = water ? "#145579" : peak ? "#493318" : country ? "#253b38" : "#256351";
+      ink.fillStyle = water ? "#145579" : peak ? "#493318" : country ? "#253b38" : neighborhood ? "#256351" : "#383838";
+      if (dotX !== undefined) {
+        ink.beginPath();
+        ink.arc(dotX, y, 2.25, 0, Math.PI * 2);
+        ink.stroke();
+        ink.fill();
+      }
       lines.forEach((line, i) => {
         const row = y - h + 10 + 13 * i;
         ink.strokeText(line, x, row);
