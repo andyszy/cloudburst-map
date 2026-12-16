@@ -13,7 +13,7 @@ import { curtain, fallsMaterial } from "./falls";
 import "./pour.css";
 import { localize, text } from "./i18n";
 import { craters, placeName } from "./oahu";
-import { easeRelief, updateNormals } from "./heightfield";
+import { easeRelief, paperEdge, updateNormals } from "./heightfield";
 
 const span = 224;
 const n = span + 1;
@@ -272,27 +272,6 @@ async function sample(map: CityMap, channelsReady: () => boolean, signal: AbortS
     center: mapboxgl.MercatorCoordinate.fromLngLat(map.getCenter()), zoom: map.getZoom() };
 }
 
-function paperEdge(bed: Float32Array) {
-  const vertices: number[] = [];
-  const faces: number[] = [];
-  const ring: number[] = [];
-  for (let k = 0; k < span; k++) ring.push(k);
-  for (let k = 0; k < span; k++) ring.push(k * n + span);
-  for (let k = 0; k < span; k++) ring.push(n * n - 1 - k);
-  for (let k = 0; k <= span; k++) ring.push((span - k) * n);
-  for (const i of ring) {
-    const x = i % n - half, z = Math.floor(i / n) - half;
-    const j = vertices.length / 3;
-    vertices.push(x, bed[i], z, x, -6, z);
-    if (j) faces.push(j - 2, j - 1, j, j, j - 1, j + 1);
-  }
-  const g = new T.BufferGeometry();
-  g.setAttribute("position", new T.Float32BufferAttribute(vertices, 3));
-  g.setIndex(faces);
-  g.computeVertexNormals();
-  return g;
-}
-
 function liquid(print: T.Texture, field: T.Data3DTexture, channels: T.Texture) {
   return new T.ShaderMaterial({
     uniforms: {
@@ -484,7 +463,7 @@ export async function createRelief(map: CityMap) {
   const stormlight = new T.Vector3(-112, 80, -55);
   sun.position.copy(daylight);
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-  const edge = new T.Mesh(paperEdge(basin.bed), new T.MeshStandardMaterial({ color: 0xc59152, side: T.DoubleSide }));
+  const edge = new T.Mesh(paperEdge(n), new T.MeshStandardMaterial({ vertexColors: true, side: T.DoubleSide }));
   scene.add(ground, edge, pool, sun, new T.HemisphereLight(0xfff9ee, 0xfac184, 1.75));
   const halo = new T.Mesh(new T.RingGeometry(3.9, 4.25, 64), new T.MeshBasicMaterial({
     color: 0xffffff, transparent: true, opacity: 0.85, depthTest: false, side: T.DoubleSide,
@@ -584,8 +563,7 @@ export async function createRelief(map: CityMap) {
     g.attributes.position.needsUpdate = true;
     updateNormals(g);
     g.computeBoundingSphere();
-    edge.geometry.dispose();
-    edge.geometry = paperEdge(basin.bed);
+    edge.geometry.update(bed, cuts, permanent, minElevation);
     if (basin.draining) basin.route();
     surfaceDirty = true;
   }
