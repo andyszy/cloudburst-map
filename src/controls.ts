@@ -43,7 +43,7 @@ export interface Controls {
 export type StatusKind = 'loading' | 'error';
 
 const LAYERS_ICON_SRC = new URL('../layers.png', import.meta.url).href;
-const DEFAULT_ABOUT_HREF = '../#onion-map';
+const DEFAULT_ABOUT_HREF = 'https://andy.bigwhitebox.org/#onion-map';
 const DEFAULT_STATUS_MESSAGES: Record<StatusKind, string> = {
 	loading: 'Loading map…',
 	error: 'The map could not be loaded.',
