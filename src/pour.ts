@@ -235,7 +235,13 @@ export async function createRelief(map: CityMap) {
   const panel = document.createElement("section");
   panel.className = "pour-panel";
   panel.innerHTML = `<p role="status">Hold to grow a cloud · Release for rain</p>
-    <div role="group" aria-label="Streets"><span>Streets:</span>
+    <button popovertarget="settings" aria-label="Settings" title="Settings">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+        <path d="M3 7h3m6 0h9M3 17h9m6 0h3"/>
+        <circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>
+      </svg>
+    </button>
+    <div id="settings" popover role="group" aria-label="Streets"><span>Streets:</span>
       <button data-street="overlay" aria-pressed="true">Overlay</button>
       <button data-street="grooves" aria-pressed="false">Grooves</button>
     </div>

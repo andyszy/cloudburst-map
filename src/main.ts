@@ -47,7 +47,7 @@ async function start() {
   const goTo = await createRelief(map);
   const search = new MapboxGeocoder({
     accessToken, marker: false, placeholder: "Find a place",
-    enableEventLogging: false, flyTo: false, collapsed: true,
+    enableEventLogging: false, flyTo: false,
   });
   search.on("result", ({ result }) => goTo(result.center));
   map.addControl(search, "top-left");

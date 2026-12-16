@@ -3,8 +3,43 @@ body.pour {
   color: #253b38;
 }
 .pour .mapboxgl-ctrl-top-left { position: fixed; z-index: 6; visibility: visible; }
-.pour .mapboxgl-ctrl-geocoder { border-radius: 23px; background: #fffdf3; }
-.pour .mapboxgl-ctrl-geocoder--collapsed { min-width: 0; }
+.pour .mapboxgl-ctrl-geocoder {
+  width: min(320px, 100vw - 24px);
+  min-width: 0;
+  margin: 12px 0 0 12px;
+  border-radius: 22px;
+  background: #fffdf3;
+  box-shadow: 0 4px 16px #67461122;
+  transition: none;
+}
+.pour .mapboxgl-ctrl-geocoder--icon-search {
+  pointer-events: none;
+  inset: 11px auto auto 11px;
+  width: 22px;
+  height: 22px;
+  fill: #253b38;
+}
+.pour .mapboxgl-ctrl-geocoder--input {
+  height: 44px;
+  padding: 0 44px;
+  font-size: 16px;
+  border-radius: inherit;
+  outline: none;
+}
+.pour .mapboxgl-ctrl-geocoder--button { background: transparent; }
+.pour .mapboxgl-ctrl-geocoder:not(:focus-within):has(input:placeholder-shown) {
+  width: 44px;
+  overflow: hidden;
+}
+.pour .mapboxgl-ctrl-geocoder input:placeholder-shown:not(:focus) {
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.pour .mapboxgl-ctrl-geocoder:focus-within, .pour-panel button:focus-visible {
+  outline: 2px solid #14575b;
+  outline-offset: 2px;
+}
 .pour #map { overflow: visible; background: transparent; }
 .pour .mapboxgl-canvas-container { visibility: hidden; }
 .pour .mapboxgl-ctrl-bottom-left, .pour .mapboxgl-ctrl-bottom-right {
@@ -29,18 +64,33 @@ body.pour {
   pointer-events: none;
 }
 .pour-panel {
+  --left: max(12px, env(safe-area-inset-left));
+  --bottom: calc(40px + env(safe-area-inset-bottom));
   position: fixed;
   z-index: 3;
-  bottom: max(34px, env(safe-area-inset-bottom));
-  left: 50%;
-  transform: translateX(-50%);
+  bottom: var(--bottom);
+  left: var(--left);
+  display: flex;
+  gap: 8px;
+}
+.pour-panel p {
+  position: fixed;
+  inset: auto 12px var(--bottom);
+  margin: 0;
+  font-size: 13px;
   text-align: center;
   pointer-events: none;
-  white-space: nowrap;
 }
-.pour-panel p { margin: 0 0 8px; font-size: 13px; }
-.pour-panel div {
-  display: inline-flex;
+@media (max-width: 580px) {
+  .pour-panel p { bottom: calc(var(--bottom) + 62px); }
+}
+.pour-panel:has(:popover-open) p { visibility: hidden; }
+.pour-panel div:popover-open {
+  display: flex;
+  inset: auto auto calc(var(--bottom) + 54px) var(--left);
+  margin: 0;
+  border: none;
+  color: inherit;
   align-items: center;
   padding: 2px;
   border-radius: 99px;
@@ -59,25 +109,33 @@ body.pour {
 }
 .pour-panel button[aria-pressed="true"] { color: #fff; background: #14575b; }
 .pour-panel span { padding: 0 7px 0 14px; font-size: 13px; }
-.pour-panel [data-sun] {
+.pour-panel > button {
   display: inline-grid;
   place-items: center;
   vertical-align: middle;
   width: 44px;
   height: 44px;
   padding: 0;
-  color: #a55d10;
-  pointer-events: auto;
   background: #fffdf3ed;
-  margin-left: 4px;
+  box-shadow: 0 4px 16px #67461122;
+}
+.pour-panel [data-sun] { color: #a55d10; }
+.pour-panel:has(:popover-open) [popovertarget] { color: white; background: #14575b; }
+@media (hover: hover) {
+  .pour .mapboxgl-ctrl-geocoder:hover:not(:focus-within),
+  .pour-panel:not(:has(:popover-open)) [popovertarget]:hover,
+  .pour-panel [aria-pressed="false"]:hover {
+    background: #e1efe8;
+  }
 }
 .pour-panel [data-sun]:hover, .pour-panel [data-sun].shining {
   background: #ffebac;
   box-shadow: 0 0 26px #ffc349aa;
 }
 @media (prefers-reduced-motion: no-preference) {
+  .pour .mapboxgl-ctrl-geocoder { transition: width .18s ease-out, background-color .15s; }
   .shining svg { transition: transform 1.6s ease-out; transform: rotate(180deg); }
 }
 @media (max-width: 370px) {
-  .pour-panel button { padding: 10px 9px; }
+  .pour-panel [data-street] { padding: 10px 9px; }
 }
