@@ -26,6 +26,11 @@ const atlasSpan = span + 2 * margin;
 const atlasN = atlasSpan + 1;
 const size = 1535;
 const minZoom = 2.4;
+// Zooming in only crops the print. Allow a gesture's worth of temporary
+// magnification; zooming out still needs real terrain beyond the margins.
+const maxMagnification = 2.5;
+const zoomOutMargin = .52;
+const travelOffset = 1.5;
 // Streets omits summits at overview zooms. Prefer the highest visible landmarks.
 const overviewPeaks: [string, number, number][] = [
   ["Everest", 86.925, 27.988],
@@ -899,8 +904,11 @@ export async function createRelief(map: CityMap) {
   }
   function usePatch(patch: Patch, wide: boolean, revision = printRevision) {
     // Never recycle a travel patch printed before a settings change.
-    if (traveling && !wide && !visiting && atlasRevision === printRevision) reserve = atlas;
-    else disposePatch(atlas);
+    if (!wide && !visiting && atlasRevision === printRevision &&
+        (traveling || patch.zoom - atlas.zoom >= travelOffset)) {
+      if (reserve) disposePatch(reserve);
+      reserve = atlas;
+    } else disposePatch(atlas);
     atlas = patch;
     atlasRevision = revision;
     traveling = wide;
@@ -915,7 +923,7 @@ export async function createRelief(map: CityMap) {
   function coverage(patch: Patch, level: number) {
     return atlasSpan * cellAt(patch.zoom) / 2 - half * cellAt(level);
   }
-  const travelZoom = () => Math.max(2, desiredZoom - 1.5);
+  const travelZoom = () => Math.max(2, desiredZoom - travelOffset);
   async function refresh(place?: [number, number], placeZoom = 14.8, wide = false) {
     visiting = !!place;
     if (place) {
@@ -1005,14 +1013,15 @@ export async function createRelief(map: CityMap) {
     }
     // Switch to the already uploaded surrounding terrain before the detailed
     // patch runs out. A network request must not gate each quarter-view of pan.
-    if (reserve && distanceTo(atlas, desired) > coverage(atlas, desiredZoom) * .75 &&
+    if (reserve && desiredZoom <= reserve.zoom + maxMagnification &&
+        (desiredZoom < atlas.zoom - zoomOutMargin || distanceTo(atlas, desired) > coverage(atlas, desiredZoom) * .75) &&
         distanceTo(reserve, center) <= coverage(reserve, zoom) &&
         distanceTo(reserve, desired) < coverage(reserve, desiredZoom)) {
       usePatch(reserve, true);
       reserve = undefined;
       swap = true;
     }
-    const level = T.MathUtils.clamp(desiredZoom, atlas.zoom - 0.52, atlas.zoom + (traveling ? 2 : .75));
+    const level = T.MathUtils.clamp(desiredZoom, atlas.zoom - zoomOutMargin, atlas.zoom + maxMagnification);
     const room = Math.max(0, coverage(atlas, level));
     const bound = (wanted: number, current: number, middle: number) => {
       const goal = T.MathUtils.clamp(wanted, middle - room, middle + room);
@@ -1244,9 +1253,9 @@ export async function createRelief(map: CityMap) {
           (!saveAfter && !moving && (traveling || Math.abs(desiredZoom - atlas.zoom) > .22))) void refresh();
       else if (distance > room * (traveling ? .35 : .75) || zoom !== desiredZoom) {
         void refresh(undefined, undefined, zoom === desiredZoom && now >= warmAfter);
-      } else if (!traveling && now >= warmAfter && (!reserve ||
+      } else if (!traveling && (!saveAfter || desiredZoom <= atlas.zoom) && now >= warmAfter && (!reserve ||
           distanceTo(reserve, desired) > coverage(reserve, desiredZoom) * .35 ||
-          Math.abs(reserve.zoom - travelZoom()) > .25)) {
+          reserve.zoom > travelZoom() + .25 || desiredZoom > reserve.zoom + maxMagnification)) {
         void refresh(undefined, undefined, true);
       }
     }
