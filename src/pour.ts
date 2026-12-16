@@ -117,7 +117,7 @@ function prepare(map: CityMap) {
       map.setPaintProperty(id, "line-opacity", 0.49);
     }
   }
-  return channelsReady;
+  return () => channelsReady() && (!map.getSource("relief-land-use") || map.isSourceLoaded("relief-land-use"));
 }
 
 function mapPrint(canvas: HTMLCanvasElement, image?: { pixels: Uint8Array<ArrayBuffer>; width: number; height: number }) {
@@ -519,7 +519,7 @@ export async function createRelief(map: CityMap) {
       <label>Water labels <input type="checkbox" role="switch" checked data-water></label>
       <label>Streets <input type="checkbox" role="switch" checked data-streets></label>
       <label>Land use <input type="checkbox" role="switch" data-land-use aria-describedby="land-use-key"></label>
-      <small id="land-use-key" hidden>Green: mapped woods. Terracotta: residential, commercial and industrial land. Not measured tree or building cover.</small>
+      <small id="land-use-key" hidden>Green: mapped woods. Darker gold: residential, commercial and industrial land. Not measured tree or building cover.</small>
       <label>Elevation
         <select data-units>
           <option value="m">Meters</option>
@@ -604,25 +604,40 @@ export async function createRelief(map: CityMap) {
   let printRevision = 0, atlasRevision = 0;
   landUse.onchange = () => {
     landKey.hidden = !landUse.checked;
-    if (landUse.checked) {
+    refreshPrint();
+  };
+  let landLevel: number | undefined;
+  function syncLandUse() {
+    // Streets drops residential polygons at z13. Pin both prints to the
+    // same source level, no finer than the wide travel view can request.
+    const level = landUse.checked && desiredZoom >= 5 ? Math.min(12, Math.floor(travelZoom())) : undefined;
+    if (level === landLevel) return;
+    if (landLevel !== undefined) {
+      map.removeLayer("relief-land-use");
+      map.removeSource("relief-land-use");
+    }
+    if (level !== undefined) {
+      map.addSource("relief-land-use", {
+        type: "vector", url: "mapbox://mapbox.mapbox-streets-v8", maxzoom: level,
+      });
       const inkLayer = map.getStyle().layers.find(layer =>
         layer.id === "contour lines" || ("source-layer" in layer &&
           ["water", "waterway", "road"].includes(layer["source-layer"] ?? "")));
       map.addLayer({
-        id: "relief-land-use", type: "fill", source: "relief-streets", "source-layer": "landuse",
-        minzoom: 5,
+        id: "relief-land-use", type: "fill", source: "relief-land-use", "source-layer": "landuse",
         filter: ["in", "class", "wood", "residential", "commercial_area", "industrial"],
         paint: {
-          "fill-color": ["match", ["get", "class"], "wood", "#58835a", "#c46b49"],
+          "fill-color": ["match", ["get", "class"], "wood", "#58835a", getContourColor(0, -15)],
           "fill-opacity": .32,
           "fill-antialias": false,
         },
       }, inkLayer?.id);
-    } else {
-      map.removeLayer("relief-land-use");
     }
-    refreshPrint();
-  };
+    landLevel = level;
+    if (reserve) disposePatch(reserve);
+    reserve = undefined;
+    printRevision++;
+  }
   const roadLayers = map.getStyle().layers.filter(layer =>
     layer.type !== "symbol" && "source-layer" in layer && layer["source-layer"] === "road" &&
     map.getLayoutProperty(layer.id, "visibility") !== "none");
@@ -868,9 +883,10 @@ export async function createRelief(map: CityMap) {
     const { signal } = request;
     loading = true;
     const next = desired, level = wide ? travelZoom() : desiredZoom;
-    const revision = printRevision;
     try {
       map.jumpTo({ center: next.toLngLat(), zoom: level });
+      syncLandUse();
+      const revision = printRevision;
       const patch = await sample(map, channelsReady, signal);
       if (!place && !signal.aborted) {
         await uploadPrint(renderer, patch.print, signal);
