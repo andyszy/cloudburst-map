@@ -35,25 +35,28 @@ export function createSpray(scene: T.Scene, basin: Basin, field: T.Data3DTexture
   const drops = new T.InstancedMesh(new T.IcosahedronGeometry(1, 0),
     new T.MeshBasicMaterial({ color: 0xe2e9ec, transparent: true, opacity: .86, depthWrite: false }), 1200);
   const ribbons = new T.InstancedMesh(new T.PlaneGeometry(1, 1, 1, 12), new T.ShaderMaterial({
-    side: T.DoubleSide, transparent: true, depthWrite: false, uniforms: { time },
+    side: T.DoubleSide, transparent: true, depthWrite: false, uniforms: { time, field: { value: field } },
     vertexShader: `
       varying vec2 sheet;
-      varying float seed;
       void main() {
-        sheet = uv;
-        seed = dot(instanceMatrix[3].xz,vec2(1.27,2.73));
         float t = 1.-uv.y;
         vec3 p = vec3(position.x, -t*t, t*2.4);
-        gl_Position = projectionMatrix*modelViewMatrix*instanceMatrix*vec4(p,1.);
+        vec4 world = instanceMatrix*vec4(p,1.);
+        vec2 tangent = normalize(instanceMatrix[0].xz);
+        sheet = vec2(dot(world.xz, tangent), t);
+        gl_Position = projectionMatrix*modelViewMatrix*world;
       }`,
     fragmentShader: `
       varying vec2 sheet;
-      varying float seed;
+      uniform highp sampler3D field;
       uniform float time;
       void main() {
-        float t = 1.-sheet.y;
-        float spray = sin(seed + sheet.x*4. + sin(t*11.-time*9.+seed));
-        float alpha = (1.-smoothstep(.42,1.,t+.12*spray))*.94;
+        float t = sheet.y;
+        float fall = t - time*1.15;
+        float swell = texture(field,vec3(sheet.x*.007,fall*.12,time*.018)).r - .5;
+        float foam = texture(field,vec3(sheet.x*.039+swell*.05,fall*.26,time*.031)).r - .5;
+        float spray = 1.5*swell + 1.2*foam;
+        float alpha = (1.-smoothstep(.42,1.,t+.19*spray))*.94;
         gl_FragColor=vec4(mix(vec3(.09,.20,.27),vec3(.83,.88,.91),.25+.5*t+.2*spray),alpha);
         #include <colorspace_fragment>
       }`,
@@ -109,16 +112,31 @@ export function createSpray(scene: T.Scene, basin: Basin, field: T.Data3DTexture
       }
       const out = spill[i] + outlets[i];
       if (out > .001) {
-        const angle = Math.abs(z) === half ? (z < 0 ? Math.PI : 0) : Math.sign(x)*Math.PI/2;
-        const width = Math.min(1.03, Math.sqrt(out)*9);
-        matrix.makeRotationY(angle);
-        matrix.elements[0] *= width;
-        matrix.elements[2] *= width;
-        matrix.elements[5] = 9 + 15*width;
-        matrix.setPosition(x, height.getY(i), z);
+        const horizontal = Math.abs(z) === half;
+        const dx = horizontal ? Math.sign(z) : 0, dz = horizontal ? 0 : -Math.sign(x);
+        const step = dx + dz*n;
+        const along = x*dx + z*dz;
+        const limit = horizontal ? half : half - 1;
+        const left = along > -limit && spill[i-step] + outlets[i-step] > .001;
+        const right = along < limit && spill[i+step] + outlets[i+step] > .001;
+        // Meet wet neighbors at a shared lip, but keep exposed trickles narrow.
+        const width = Math.min(1, Math.sqrt(out)*9);
+        const start = left ? -.5 : -.5*width, end = right ? .5 : .5*width;
+        const y = height.getY(i);
+        const y0 = left ? (y + height.getY(i-step))*.5 : y;
+        const y1 = right ? (y + height.getY(i+step))*.5 : y;
+        const center = (start + end)*.5;
+        matrix.set(dx*(end-start), 0, -dz, x + dx*center,
+          y1-y0, left || right ? 24 : 9 + 15*width, 0, (y0+y1)*.5,
+          dz*(end-start), 0, dx, z + dz*center,
+          0, 0, 0, 1);
         ribbons.setMatrixAt(ribbons.count++, matrix);
-        if (particles.length < 1200 && Math.random() < dt*12*width) {
-          particles.push({ x, y: height.getY(i), z, vx: 3*Math.sin(angle), vy: -6, vz: 3*Math.cos(angle), life: .9 });
+        if (particles.length < 1200 && Math.random() < dt*(left && right ? 3 : 12)*width) {
+          const fraction = Math.random();
+          const offset = start + fraction*(end-start);
+          const speed = 2 + Math.random()*2;
+          particles.push({ x: x + dx*offset, y: y0 + fraction*(y1-y0), z: z + dz*offset,
+            vx: -dz*speed, vy: -6, vz: dx*speed, life: .9 });
         }
       }
       const energy = Math.max(turbulence[i], flow.getX(i) * (1 - flow.getY(i)));
