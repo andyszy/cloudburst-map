@@ -16,6 +16,7 @@ import {
   buildContourPresentationFromElevations,
   type ContourPresentation,
 } from "./terrain";
+import { isPeelExperimentEnabled, setupPeelExperiment } from "./peel";
 
 const MAP_STYLE = "mapbox://styles/andyszy/ckchz70872kak1jmhvr407dfr";
 const DEFAULT_CENTER: [number, number] = [-157.79696, 21.25993];
@@ -113,12 +114,17 @@ const controls = createControls({
 });
 
 let lastContourKey = "";
+let peelExperimentStarted = false;
 
 map.on("load", () => {
   for (const option of layerOptions) {
     setLayerVisibility(option.layerIds, option.defaultVisible);
   }
   refreshContourDisplay();
+  if (isPeelExperimentEnabled() && !peelExperimentStarted) {
+    setupPeelExperiment(map);
+    peelExperimentStarted = true;
+  }
   hideStatus();
 });
 
