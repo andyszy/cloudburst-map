@@ -14,7 +14,7 @@ import "./pour.css";
 import { localize, text } from "./i18n";
 import { craters, placeName } from "./oahu";
 import { easeRelief, updateNormals } from "./heightfield";
-import { PanMomentum } from "./momentum";
+import { PanMomentum, ZoomMomentum } from "./momentum";
 
 const span = 224;
 const n = span + 1;
@@ -714,6 +714,7 @@ export async function createRelief(map: CityMap) {
   let vertical = 0, targetScale = 0, reliefDirty = false;
   let interacting = false, saveAfter = 0;
   const momentum = new PanMomentum();
+  const zoomMomentum = new ZoomMomentum();
   let sampledX = 0, sampledZ = 0;
   orbit.addEventListener("start", () => {
     interacting = true;
@@ -863,6 +864,7 @@ export async function createRelief(map: CityMap) {
     visiting = !!place;
     if (place) {
       momentum.stop();
+      zoomMomentum.stop();
       request.abort();
       if (reserve) disposePatch(reserve);
       reserve = undefined;
@@ -932,7 +934,9 @@ export async function createRelief(map: CityMap) {
       navigation = false;
       desired = new mapboxgl.MercatorCoordinate(desired.x + orbit.target.x * cell,
         T.MathUtils.clamp(desired.y + orbit.target.z * cell, 0.001, 0.999));
-      desiredZoom = T.MathUtils.clamp(desiredZoom + Math.log2(camera.zoom), minZoom, 17);
+      const delta = Math.log2(camera.zoom);
+      if (delta && !reducedMotion.matches) zoomMomentum.move(delta, performance.now());
+      desiredZoom = T.MathUtils.clamp(desiredZoom + delta, minZoom, 17);
       camera.position.sub(orbit.target);
       orbit.target.set(0, 6, 0);
       sampledX = sampledZ = 0;
@@ -983,6 +987,7 @@ export async function createRelief(map: CityMap) {
   let nativeZoom = 0;
   canvas.addEventListener("gesturestart", e => {
     momentum.stop();
+    zoomMomentum.stop();
     e.preventDefault();
     release();
     nativeZoom = 1;
@@ -1008,6 +1013,7 @@ export async function createRelief(map: CityMap) {
       return;
     }
     if (e.ctrlKey || e.deltaMode !== 0 || (!e.deltaX && Math.abs(e.deltaY) >= 100)) return;
+    zoomMomentum.stop();
     e.preventDefault();
     e.stopImmediatePropagation();
     release();
@@ -1071,6 +1077,7 @@ export async function createRelief(map: CityMap) {
   };
   canvas.addEventListener("pointerdown", e => {
     momentum.stop();
+    zoomMomentum.stop();
     if (!e.isPrimary) { release(); return; }
     if (tool === "soak" && e.button === 0 && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
       aim(e);
@@ -1123,9 +1130,13 @@ export async function createRelief(map: CityMap) {
     if (e.pointerId === pointer || e.pointerId === press?.pointerId || e.pointerId === throttle?.pointerId) release(true);
   };
   canvas.onlostpointercapture = canvas.onpointercancel = () => release();
-  canvas.addEventListener("pointercancel", () => momentum.stop(), true);
+  canvas.addEventListener("pointercancel", () => {
+    momentum.stop();
+    zoomMomentum.stop();
+  }, true);
   window.addEventListener("blur", () => {
     momentum.stop();
+    zoomMomentum.stop();
     interacting = false;
     release();
   });
@@ -1133,8 +1144,9 @@ export async function createRelief(map: CityMap) {
     if (e.code !== "Space" || (e.target !== document.body && e.target !== canvas)) return;
     e.preventDefault();
     if (e.repeat || pointer !== null || press || throttle) return;
-    if (tool === "soak") { soak(); return; }
     momentum.stop();
+    zoomMomentum.stop();
+    if (tool === "soak") { soak(); return; }
     continuous = tool === "pour";
     keyboard = halo.visible = true;
     halo.position.set(0, basin.bed[half * n + half], 0);
@@ -1143,8 +1155,18 @@ export async function createRelief(map: CityMap) {
 
   let last = performance.now(), budget = 0, lastRender = 0;
   renderer.setAnimationLoop(now => {
-    if (reducedMotion.matches) momentum.stop();
-    const glide = momentum.step(Math.min(50, now - last));
+    if (reducedMotion.matches) {
+      momentum.stop();
+      zoomMomentum.stop();
+    }
+    const ms = Math.max(0, Math.min(50, now - last));
+    const glide = momentum.step(ms);
+    const coast = navigation ? 0 : zoomMomentum.step(ms, now, interacting || !!nativeZoom);
+    if (coast) {
+      desiredZoom = T.MathUtils.clamp(desiredZoom + coast, minZoom, 17);
+      moving = true;
+      saveAfter = now + 180;
+    }
     if (glide) {
       const cell = cellAt(zoom);
       desired = new mapboxgl.MercatorCoordinate(desired.x + glide.dx * cell,

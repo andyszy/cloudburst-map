@@ -1,5 +1,29 @@
 import { expect, it } from "vitest";
-import { PanMomentum } from "./momentum";
+import { PanMomentum, ZoomMomentum } from "./momentum";
+
+it("adds a short bounded zoom tail independent of display refresh rate", () => {
+  for (const hz of [60, 120]) {
+    const zoom = new ZoomMomentum();
+    zoom.move(1, 0);
+    expect(zoom.step(8, 16, false)).toBe(0);
+    let total = 0;
+    for (let i = 1; i <= hz / 2; i++) total += zoom.step(1000 / hz, i * 1000 / hz, false);
+    expect(total).toBeCloseTo(.08, 5);
+    expect(zoom.step(16, 520, false)).toBe(0);
+  }
+});
+
+it("reverses immediately and cancels zoom drift on a held pinch or a new grab", () => {
+  const zoom = new ZoomMomentum();
+  zoom.move(.4, 10);
+  zoom.move(-.02, 20);
+  expect(zoom.step(16, 60, false)).toBeLessThan(0);
+  zoom.stop();
+  expect(zoom.step(16, 80, false)).toBe(0);
+  zoom.move(.3, 100);
+  expect(zoom.step(16, 180, true)).toBe(0);
+  expect(zoom.step(16, 200, false)).toBe(0);
+});
 
 it("coasts along the release vector and stops at the same place at 60 and 120 Hz", () => {
   for (const hz of [60, 120]) {

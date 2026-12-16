@@ -1,3 +1,35 @@
+// Accumulate recent log-scale deltas, not wheel ticks: browsers also report
+// trackpad pinches as a sequence of individual wheel gestures.
+export class ZoomMomentum {
+  private remaining = 0;
+  private lastInput = 0;
+
+  stop() {
+    this.remaining = 0;
+  }
+
+  move(delta: number, now: number) {
+    const gap = now - this.lastInput;
+    if (gap > 80 || this.remaining * delta < 0) this.stop();
+    const tail = this.remaining * Math.exp(-gap / 60) + delta * .24;
+    this.remaining = Math.max(-.08, Math.min(.08, tail));
+    this.lastInput = now;
+  }
+
+  step(ms: number, now: number, held: boolean) {
+    if (!this.remaining) return 0;
+    const gap = now - this.lastInput;
+    if (held) {
+      if (gap > 60) this.stop();
+      return 0;
+    }
+    if (gap < 32) return 0;
+    const delta = Math.abs(this.remaining) < .0005 ? this.remaining : this.remaining * -Math.expm1(-ms / 65);
+    this.remaining -= delta;
+    return delta;
+  }
+}
+
 // Distances are terrain cells, so the throw feels the same at every zoom.
 export class PanMomentum {
   private samples: { x: number; y: number; time: number }[] = [];
