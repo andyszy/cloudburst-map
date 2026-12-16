@@ -20,8 +20,10 @@ it("leaves narrow downhill runoff after a burst without creating water", () => {
   expect(sum(b.trickle)).toBeGreaterThan(0);
   expect(b.downhill[12*n+20]).toBe(13*n+20);
   expect(b.downhill[28*n+20]).toBe(28*n+20);
+  b.rescaleDepth(.5);
+  expect(b.draining).toBe(true);
   b.reframe(0, 0, 1, 1);
-  expect(sum(b.water)).toBeCloseTo(sum(flat.water), 4);
+  expect(sum(b.water)).toBeCloseTo(sum(flat.water) * .5, 4);
   expect(b.draining).toBe(false);
 });
 

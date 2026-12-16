@@ -35,6 +35,14 @@ function report(error: unknown) {
   status.setAttribute("role", "alert");
 }
 
+function sharedView() {
+  const parts = location.hash.slice(1).split("/");
+  const [zoom, lat, lng] = parts.map(Number);
+  if (parts.length < 3 || parts.slice(0, 3).some(part => !part.trim()) ||
+      ![zoom, lat, lng].every(Number.isFinite) || Math.abs(lat) > 90) return;
+  return { center: [lng, lat] as [number, number], zoom };
+}
+
 async function start() {
   const accessToken = import.meta.env.VITE_MAPBOX_TOKEN?.trim();
   if (!accessToken) throw new Error("Cloudburst Map requires a public Mapbox token.");
@@ -45,7 +53,7 @@ async function start() {
     center: [-157.81381, 21.26235],
     zoom: 14.83,
     projection: "mercator",
-    hash: true,
+    ...sharedView(),
     interactive: false,
     preserveDrawingBuffer: true,
     attributionControl: false,
@@ -90,6 +98,10 @@ async function start() {
     await goTo(center, zoom);
     if (trip === id) document.body.classList.remove("loading");
   }
+  window.addEventListener("hashchange", () => {
+    const view = sharedView();
+    if (view) void visit(view.center, view.zoom);
+  });
   localize(gallery);
   localize(galleryButton);
   galleryButton.append(text.gallery);

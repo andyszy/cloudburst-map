@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { catchment, channelWidth, shoreDistance } from "./channels";
+import { catchment, channelProjector, channelWidth, shoreDistance } from "./channels";
 import { crestDistance, fallsElevation, riverHead } from "./niagara";
 import { decks } from "./spans";
 
@@ -41,9 +41,16 @@ it("spans water above the surface even when a bridge ends at a tile seam", () =>
   const bed = new Float32Array(25).fill(100);
   bed[10] = 115;
   bed[14] = 125;
-  const mesh = decks([[{ x: 0, z: 2 }, { x: 2, z: 2 }]], 5, bed, water, 5);
-  expect(mesh.attributes.position.getY(0)).toBe(116);
-  expect(mesh.attributes.position.getY(2)).toBe(121);
+  const vertices = decks([[{ x: 0, z: 2 }, { x: 2, z: 2 }]], 5, bed, water, 5);
+  expect(vertices[1]).toBe(116);
+  expect(vertices[7]).toBe(121);
+});
+
+it("projects waterways across the date line with north at the top", () => {
+  const project = channelProjector(179, 0, 1, 257, 1026);
+  expect(project([179, 0])).toEqual({ x: 128, z: 128 });
+  expect(project([-179, 0]).x).toBeCloseTo(128 + 256 * 2 / 360);
+  expect(project([179, 66.51326044]).z).toBeCloseTo(64);
 });
 
 it("shades a river toward midstream without treating tile edges as banks", () => {

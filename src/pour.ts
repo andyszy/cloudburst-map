@@ -3,17 +3,17 @@ import * as T from "three";
 import { CONTOUR_STEP_COUNT, getContourColor } from "./terrain";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Basin } from "./basin";
-import { loadChannels, readChannels } from "./channels";
+import { channelInput, loadChannels } from "./channels";
 import { createStorm } from "./storm";
 import { createSpray } from "./spray";
 import { detailedWaterways } from "./waterways";
-import { crestDistance, fallsElevation, nearFalls, riverHead } from "./niagara";
-import { decks } from "./spans";
+import { nearFalls } from "./niagara";
+import { buildPatch } from "./terrainClient";
 import { curtain, fallsMaterial } from "./falls";
 import "./pour.css";
 import { localize, text } from "./i18n";
 import { craters, placeName } from "./oahu";
-import { updateNormals } from "./heightfield";
+import { easeRelief, updateNormals } from "./heightfield";
 
 const span = 224;
 const n = span + 1;
@@ -120,6 +120,41 @@ function prepare(map: CityMap) {
   return channelsReady;
 }
 
+function mapPrint(canvas: HTMLCanvasElement, image?: { pixels: Uint8Array<ArrayBuffer>; width: number; height: number }) {
+  const print = image ? new T.DataTexture(image.pixels, image.width, image.height) : new T.CanvasTexture(canvas);
+  print.colorSpace = T.SRGBColorSpace;
+  print.anisotropy = 8;
+  print.generateMipmaps = true;
+  print.minFilter = T.LinearMipmapLinearFilter;
+  print.magFilter = T.LinearFilter;
+  print.needsUpdate = true;
+  return print;
+}
+
+async function uploadPrint(renderer: T.WebGLRenderer, print: T.Texture, signal: AbortSignal) {
+  if (!(print instanceof T.DataTexture)) {
+    renderer.initTexture(print);
+    return;
+  }
+  const { data, width, height } = print.image;
+  const source = new T.DataTexture(data, width, height);
+  // Allocate once, then upload the Retina map in bands while the old patch
+  // stays visible. Generate mipmaps only after the last row arrives.
+  const rows = Math.ceil(height / 6);
+  print.mipmapsAutoUpdate = false;
+  print.source.dataReady = false;
+  renderer.initTexture(print);
+  print.source.dataReady = true;
+  for (let y = 0; y < height; y += rows) {
+    await new Promise(requestAnimationFrame);
+    if (signal.aborted) return;
+    const end = Math.min(height, y + rows);
+    print.mipmapsAutoUpdate = end === height;
+    const band = new T.Box2(new T.Vector2(0, y), new T.Vector2(width, end));
+    renderer.copyTextureToTexture(source, print, band, band.min);
+  }
+}
+
 async function sample(map: CityMap, channelsReady: () => boolean, signal: AbortSignal) {
   const readyMap = new Promise<void>((resolve, reject) => {
     const cleanup = () => {
@@ -143,7 +178,7 @@ async function sample(map: CityMap, channelsReady: () => boolean, signal: AbortS
     map.triggerRepaint();
   });
   const [, detailed] = await Promise.all([readyMap, detailedWaterways(map, signal)]);
-  const bed = new Float32Array(atlasN * atlasN);
+  const elevations = new Float32Array(atlasN * atlasN);
   // The source map is north-up, unpitched Mercator. Unproject each axis once
   // rather than raycasting against Mapbox terrain for all 113,569 samples.
   const step = (size - 2) / atlasSpan;
@@ -153,7 +188,7 @@ async function sample(map: CityMap, channelsReady: () => boolean, signal: AbortS
   const samplePoint = point(0, 0);
   const options = { exaggerated: false };
   let slice = performance.now();
-  for (let i = 0; i < bed.length; i++) {
+  for (let i = 0; i < elevations.length; i++) {
     if (i % (4 * atlasN) === 0 && performance.now() - slice > 3) {
       await new Promise(requestAnimationFrame);
       signal.throwIfAborted();
@@ -163,37 +198,31 @@ async function sample(map: CityMap, channelsReady: () => boolean, signal: AbortS
     samplePoint.lat = latitude[Math.floor(i / atlasN)];
     const h = map.queryTerrainElevation(samplePoint, options);
     if (h == null || !Number.isFinite(h)) throw new Error("No terrain here. Try a different map view.");
-    bed[i] = h;
+    elevations[i] = h;
   }
   const width = point(margin, atlasSpan / 2).distanceTo(point(margin + span, atlasSpan / 2));
   const scale = 3 * span / width;
   await new Promise(requestAnimationFrame);
   signal.throwIfAborted();
-  const { rivers, lakes, offshore, bridges, streams } = readChannels(map, atlasN, size, bed, width / span, detailed);
-  await new Promise(requestAnimationFrame);
-  signal.throwIfAborted();
-  const channels = new T.CanvasTexture(streams);
   const bounds = map.getBounds();
   const niagara = map.getZoom() >= 10 && bounds && bounds.getWest() < -79.066 && bounds.getEast() > -79.081 &&
     bounds.getSouth() < 43.088 && bounds.getNorth() > 43.075;
-  const distance = niagara ? new Float32Array(bed.length).fill(1000) : null;
-  if (distance) for (let i = 0; i < bed.length; i++) {
-    if (lakes[i] > 0.5) {
-      const { lng, lat } = point(i % atlasN, Math.floor(i / atlasN));
-      distance[i] = crestDistance(lng, lat);
-      bed[i] = fallsElevation(distance[i], bed[i]);
-    }
-  }
-  const head = distance && riverHead(atlasN, lakes, bed, distance);
-  const brink = distance?.map(d => Math.max(0, 1 - Math.abs(d) / 45));
-  const deck = decks(bridges, atlasN, bed, lakes, width / span);
+  const { bed, rivers, lakes, offshore, streams, vertices, head, brink, image } = await buildPatch({
+    features: channelInput(map, detailed), bed: elevations, n: atlasN, size, meters: width / span,
+    falls: niagara ? { longitude, latitude } : undefined,
+  }, map.getCanvas(), signal);
+  const channels = new T.DataTexture(streams, size, size, T.RedFormat);
+  channels.generateMipmaps = true;
+  channels.minFilter = T.LinearMipmapLinearFilter;
+  channels.magFilter = T.LinearFilter;
+  channels.needsUpdate = true;
+  const deck = new T.BufferGeometry();
+  deck.setAttribute("position", new T.BufferAttribute(vertices, 3));
   const sheet = niagara && width < 12000 ? curtain((lng, lat) => {
     const p = map.project([lng, lat]);
     return new T.Vector3(p.x - 1, 0, p.y - 1).multiplyScalar(atlasSpan / (size - 2));
   }, width / span) : new T.BufferGeometry();
-  const print = new T.CanvasTexture(map.getCanvas());
-  print.colorSpace = T.SRGBColorSpace;
-  print.anisotropy = 8;
+  const print = mapPrint(map.getCanvas(), image);
   const labelPoint = (lng: number, lat: number) => {
     const p = map.project([lng, lat]);
     return { x: (p.x - 1) * atlasSpan / (size - 2), y: (p.y - 1) * atlasSpan / (size - 2) };
@@ -315,7 +344,7 @@ function liquid(print: T.Texture, field: T.Data3DTexture, channels: T.Texture) {
         return vec4(swell,ripple);
       }
       void main(){
-        float stream = texture2D(channels,st).a;
+        float stream = texture2D(channels,st).r;
         if (d < .025 && base < .22 && stream < .28 && turbulence < .035) discard;
         float opticalDepth = d + max(base,.36*stream);
         if (d < .025 && current.x < .02 && norm.y < .42 && turbulence < .035) discard;
@@ -576,10 +605,12 @@ export async function createRelief(map: CityMap) {
     for (const layer of roadLayers) {
       map.setLayoutProperty(layer.id, "visibility", streets.checked ? "visible" : "none");
     }
-    map.once("render", () => {
-      if (!loading) atlas.print.needsUpdate = true;
-      redraw = true;
-    });
+    if (reserve) disposePatch(reserve);
+    reserve = undefined;
+    if (!visiting) {
+      request.abort();
+      void refresh();
+    }
   };
   const ink = lettering.getContext("2d")!;
   function drawNames() {
@@ -593,7 +624,7 @@ export async function createRelief(map: CityMap) {
     ink.textAlign = "center";
     ink.font = "600 11px system-ui";
     ink.lineJoin = "round";
-    ink.lineWidth = 3;
+    ink.lineWidth = 1.5;
     ink.strokeStyle = "rgba(255,248,219,.88)";
     const placed: { x: number; y: number; w: number; h: number; lines: string[]; peak: boolean; water: boolean; neighborhood: boolean }[] = [];
     const names = new Set<string>();
@@ -654,13 +685,21 @@ export async function createRelief(map: CityMap) {
   let desired = center, desiredZoom = zoom;
   let originX = margin, originY = margin, stride = 1;
   let loading = false, failed = false, moving = false, navigation = false;
-  let lastFetch = 0;
+  type Patch = typeof atlas;
+  let reserve: Patch | undefined;
+  let traveling = false;
+  let visiting = false;
+  let warmAfter = performance.now() + 150;
   const cuts = new Float32Array(n * n);
-  let lastScale = 0;
-  let updateHash = 0;
+  const heights = new Float32Array(n * n);
+  let vertical = 0, targetScale = 0, reliefDirty = false;
+  let interacting = false, saveAfter = 0;
+  orbit.addEventListener("start", () => { interacting = true; });
+  orbit.addEventListener("end", () => { interacting = false; });
   function saveView() {
     const { lat, lng } = center.toLngLat().wrap();
-    history.replaceState(history.state, "", `#${zoom.toFixed(2)}/${lat.toFixed(6)}/${lng.toFixed(6)}`);
+    const hash = `#${zoom.toFixed(2)}/${lat.toFixed(6)}/${lng.toFixed(6)}`;
+    if (hash !== location.hash) history.replaceState(history.state, "", hash);
   }
   function crop(dx = 0, dy = 0, spacing = 1) {
     const cell = cellAt(atlas.zoom);
@@ -686,9 +725,9 @@ export async function createRelief(map: CityMap) {
       const read = (a: Float32Array) =>
         (1 - v) * ((1 - u) * a[j] + u * a[j + 1]) +
         v * ((1 - u) * a[j + atlasN] + u * a[j + atlasN + 1]);
-      bed[i] = read(atlas.bed);
-      low = Math.min(low, bed[i]);
-      high = Math.max(high, bed[i]);
+      heights[i] = read(atlas.bed);
+      low = Math.min(low, heights[i]);
+      high = Math.max(high, heights[i]);
       lakes[i] = read(atlas.lakes);
       const river = read(atlas.rivers);
       const foam = atlas.brink ? read(atlas.brink) : 0;
@@ -703,7 +742,7 @@ export async function createRelief(map: CityMap) {
           if (Math.abs(k % atlasN - j % atlasN) > 5 || atlas.rivers[k] < .5 || k < 0 || k >= atlas.bed.length) continue;
           upstream = Math.min(upstream, atlas.bed[k]);
         }
-        outlets[i] = river > .5 && upstream >= bed[i] - 1 ? .035 * river : 0;
+        outlets[i] = river > .5 && upstream >= heights[i] - 1 ? .035 * river : 0;
         if (outlets[i]) falling = true;
       }
       flow.setXY(i, foam, head);
@@ -716,11 +755,7 @@ export async function createRelief(map: CityMap) {
     // Normalize against the visible land only: a distant peak entering the
     // prefetch margin must not make the entire visible landscape jump.
     // Keep mountain ranges legible at continental scale (five cells per km of elevation).
-    const vertical = Math.min(Math.max(.005, atlas.scale / ratio), 45 / Math.max(1, high - low));
-    bridges.scale.set(1 / stride, vertical, 1 / stride);
-    bridges.position.set(-originX / stride - half, -low * vertical, -originY / stride - half);
-    sheet.scale.copy(bridges.scale);
-    sheet.position.copy(bridges.position);
+    targetScale = Math.min(Math.max(.005, atlas.scale / ratio), 45 / Math.max(1, high - low));
     flow.needsUpdate = true;
     // Blend the Onion Map bands before cutting channels. Don't amplify tiny DEM variations on flats.
     const colorRange = Math.max(70, high - low);
@@ -733,18 +768,29 @@ export async function createRelief(map: CityMap) {
       updateLegend();
     }
     for (let i = 0; i < bed.length; i++) {
-      const level = (bed[i] - low) * colorScale;
+      heights[i] -= low;
+      const level = heights[i] * colorScale;
       const band = Math.min(Math.floor(level), ramp.length - 2);
       shade.lerpColors(ramp[band], ramp[band + 1], level - band);
       tint.setXYZ(i, shade.r, shade.g, shade.b);
-      bed[i] = (bed[i] - low) * vertical - cuts[i];
     }
     tint.needsUpdate = true;
-    if (wet && lastScale) basin.reframe(dx, dy, spacing, vertical / lastScale);
-    lastScale = vertical;
+    if (wet) basin.reframe(dx, dy, spacing, 1);
     permanent.needsUpdate = true;
     g.attributes.uv.needsUpdate = true;
+    reliefDirty = true;
+  }
+  function updateRelief(seconds: number) {
+    const next = !vertical || reducedMotion.matches ? targetScale : easeRelief(vertical, targetScale, seconds);
+    if (wet && vertical && next !== vertical) basin.rescaleDepth(next / vertical);
+    vertical = next;
+    bridges.scale.set(1 / stride, vertical, 1 / stride);
+    bridges.position.set(-originX / stride - half, -minElevation * vertical, -originY / stride - half);
+    sheet.scale.copy(bridges.scale);
+    sheet.position.copy(bridges.position);
+    for (let i = 0; i < bed.length; i++) bed[i] = heights[i] * vertical - cuts[i];
     sculpt();
+    reliefDirty = false;
     redraw = true;
   }
   crop();
@@ -753,9 +799,35 @@ export async function createRelief(map: CityMap) {
   function terrainReady() {
     return new Promise<void>(resolve => onRendered.push(resolve));
   }
-  async function refresh(place?: [number, number], placeZoom = 14.8) {
+  function disposePatch(patch: Patch) {
+    patch.print.dispose();
+    patch.channels.dispose();
+    patch.deck.dispose();
+    patch.sheet.dispose();
+  }
+  function usePatch(patch: Patch, wide: boolean) {
+    if (traveling && !wide && !visiting) reserve = atlas;
+    else disposePatch(atlas);
+    atlas = patch;
+    traveling = wide;
+    pool.material.uniforms.channels.value = patch.channels;
+    bridges.geometry = patch.deck;
+    sheet.geometry = patch.sheet;
+    ground.material.map = pool.material.uniforms.paper.value = patch.print;
+  }
+  function distanceTo(patch: Patch, point: mapboxgl.MercatorCoordinate) {
+    return Math.max(Math.abs(point.x - patch.center.x), Math.abs(point.y - patch.center.y));
+  }
+  function coverage(patch: Patch, level: number) {
+    return atlasSpan * cellAt(patch.zoom) / 2 - half * cellAt(level);
+  }
+  const travelZoom = () => Math.max(2, desiredZoom - 1.5);
+  async function refresh(place?: [number, number], placeZoom = 14.8, wide = false) {
+    visiting = !!place;
     if (place) {
       request.abort();
+      if (reserve) disposePatch(reserve);
+      reserve = undefined;
       failed = false;
       desired = mapboxgl.MercatorCoordinate.fromLngLat(place);
       desiredZoom = placeZoom;
@@ -763,27 +835,26 @@ export async function createRelief(map: CityMap) {
     request = new AbortController();
     const { signal } = request;
     loading = true;
-    lastFetch = performance.now();
-    const next = desired, level = desiredZoom;
+    const next = desired, level = wide ? travelZoom() : desiredZoom;
     try {
       map.jumpTo({ center: next.toLngLat(), zoom: level });
       const patch = await sample(map, channelsReady, signal);
-      // Upload the Retina map before the mesh swap so the two costs don't
-      // land in the same pan frame.
       if (!place && !signal.aborted) {
-        renderer.initTexture(patch.print);
+        await uploadPrint(renderer, patch.print, signal);
         await new Promise(requestAnimationFrame);
       }
-      if (signal.aborted) { patch.print.dispose(); patch.deck.dispose(); patch.sheet.dispose(); patch.channels.dispose(); return; }
-      atlas.print.dispose();
-      atlas.channels.dispose();
-      atlas.deck.dispose();
-      atlas.sheet.dispose();
-      atlas = patch;
-      pool.material.uniforms.channels.value = patch.channels;
-      bridges.geometry = patch.deck;
-      sheet.geometry = patch.sheet;
-      ground.material.map = pool.material.uniforms.paper.value = patch.print;
+      if (signal.aborted) { disposePatch(patch); return; }
+      if (wide && !traveling && distanceTo(atlas, desired) <= coverage(atlas, desiredZoom) * .75) {
+        if (reserve) disposePatch(reserve);
+        reserve = patch;
+        return;
+      }
+      if (!place && distanceTo(patch, center) > coverage(patch, desiredZoom) &&
+          distanceTo(atlas, desired) <= coverage(atlas, desiredZoom)) {
+        disposePatch(patch);
+        return;
+      }
+      usePatch(patch, wide);
       if (place) {
         release();
         center = desired = patch.center;
@@ -791,6 +862,7 @@ export async function createRelief(map: CityMap) {
         soakTicks = 0;
         storm.reset();
         basin.clear();
+        vertical = 0;
         wet = false;
         drying = 0;
         sunshine.classList.remove("shining");
@@ -799,15 +871,21 @@ export async function createRelief(map: CityMap) {
         orbit.update();
       }
       advance(true);
+      if (place) saveView();
       hint.textContent = "";
       if (place) await terrainReady();
     } catch (error) {
       if (!signal.aborted) {
-        failed = true;
-        hint.textContent = error instanceof Error ? error.message : "Terrain unavailable.";
+        if (wide && !traveling) {
+          console.warn("Could not preload surrounding terrain.", error);
+          warmAfter = performance.now() + 5000;
+        } else {
+          failed = true;
+          hint.textContent = error instanceof Error ? error.message : "Terrain unavailable.";
+        }
       }
     } finally {
-      if (!signal.aborted) loading = false;
+      if (!signal.aborted) loading = visiting = false;
     }
   }
   function advance(swap = false) {
@@ -822,13 +900,19 @@ export async function createRelief(map: CityMap) {
       camera.position.add(orbit.target);
       camera.zoom = 1;
       camera.updateProjectionMatrix();
-      clearTimeout(updateHash);
-      updateHash = window.setTimeout(saveView, 200);
+      saveAfter = performance.now() + 180;
     }
-    // Ease toward the last complete sample rather than showing unfilled cells.
-    const base = cellAt(atlas.zoom);
-    const level = T.MathUtils.clamp(desiredZoom, atlas.zoom - 0.52, atlas.zoom + 0.75);
-    const room = Math.max(0, atlasSpan * base / 2 - half * cellAt(level));
+    // Switch to the already uploaded surrounding terrain before the detailed
+    // patch runs out. A network request must not gate each quarter-view of pan.
+    if (reserve && distanceTo(atlas, desired) > coverage(atlas, desiredZoom) * .75 &&
+        distanceTo(reserve, center) <= coverage(reserve, zoom) &&
+        distanceTo(reserve, desired) < coverage(reserve, desiredZoom)) {
+      usePatch(reserve, true);
+      reserve = undefined;
+      swap = true;
+    }
+    const level = T.MathUtils.clamp(desiredZoom, atlas.zoom - 0.52, atlas.zoom + (traveling ? 2 : .75));
+    const room = Math.max(0, coverage(atlas, level));
     const bound = (wanted: number, current: number, middle: number) => {
       const goal = T.MathUtils.clamp(wanted, middle - room, middle + room);
       return Math.abs(current - goal) < 0.05 * cell || Math.abs(current - middle) > room
@@ -842,11 +926,7 @@ export async function createRelief(map: CityMap) {
       center = new mapboxgl.MercatorCoordinate(x, y);
       zoom = level;
       crop(dx, dy, cellAt(level) / cell);
-      if (swap) saveView();
     }
-    const traveled = Math.max(Math.abs(desired.x - atlas.center.x), Math.abs(desired.y - atlas.center.y)) / base;
-    const needsTiles = traveled > margin * .42 || Math.abs(desiredZoom - atlas.zoom) > .22;
-    if (needsTiles && !loading && !failed && performance.now() - lastFetch > 160) void refresh();
   }
   function navigate() {
     failed = false;
@@ -1010,7 +1090,24 @@ export async function createRelief(map: CityMap) {
   let last = performance.now(), budget = 0, lastRender = 0;
   renderer.setAnimationLoop(now => {
     if (navigation || moving) advance();
+    if (saveAfter && now >= saveAfter && !interacting && !nativeZoom && !moving) {
+      saveAfter = 0;
+      saveView();
+    }
+    if (!loading && !failed) {
+      const distance = distanceTo(atlas, desired);
+      const room = coverage(atlas, desiredZoom);
+      if (!saveAfter && !moving && (traveling || Math.abs(desiredZoom - atlas.zoom) > .22)) void refresh();
+      else if (distance > room * (traveling ? .35 : .75) || zoom !== desiredZoom) {
+        void refresh(undefined, undefined, zoom === desiredZoom && now >= warmAfter);
+      } else if (!traveling && now >= warmAfter && (!reserve ||
+          distanceTo(reserve, desired) > coverage(reserve, desiredZoom) * .35 ||
+          Math.abs(reserve.zoom - travelZoom()) > .25)) {
+        void refresh(undefined, undefined, true);
+      }
+    }
     const elapsed = Math.min(0.08, (now - last) / 1000);
+    if (reliefDirty || vertical !== targetScale) updateRelief(elapsed);
     budget += elapsed;
     last = now;
     const active = (pointer !== null || keyboard) && halo.visible;

@@ -19,7 +19,13 @@ Three.js renders a square of the original map over Mapbox Terrain-DEM. The 225 �
 
 The visible relief moves inside a 337 × 337 sample with a quarter-view of extra terrain on each side. Panning and pinching request fresh tiles during the gesture. If a gesture outruns the network, the view stays within loaded terrain until the next sample is ready.
 
+Mapbox elevation reads run in short batches on the UI thread. A reusable Web Worker prepares drainage areas, water masks, shore distances, bridge vertices and Niagara’s flow field. It also converts the full-resolution map snapshot and single-channel stream mask into pixel buffers. During a pan the renderer uploads the next map in bands across frames, keeping the previous terrain visible until the new texture is complete. Browsers without workers, OffscreenCanvas or createImageBitmap prepare terrain locally and upload the map canvas directly.
+
 Land colors adapt to the visible elevation range, from pale cream in valleys to soft ochre on high ground. The lower-right scale shows the local range in feet or meters, initially based on browser locale. Change units under Map settings → Elevation.
+
+The map preloads a wider, lower-detail terrain patch for long drags. It switches to this buffer before reaching the edge of the detailed view and restores full detail when navigation settles. The URL follows the settled view, not the hidden map used for preloading.
+
+Vertical exaggeration adjusts continuously as you pan or zoom, easing toward the new relief over roughly a second or two. Jumping to another place or enabling reduced motion applies the scale immediately.
 
 Choose a landscape from Gallery or tap My location for a one-time browser location request. Like other views, the map center appears in the URL; check it before sharing.
 

@@ -1,5 +1,3 @@
-import * as T from "three";
-
 type Point = { x: number; z: number };
 
 // A vector tile can split a road mid-river. Continue along the tangent until
@@ -33,7 +31,8 @@ export function decks(lines: Point[][], n: number, bed: Float32Array, water: Flo
     const width = Math.max(.115, 1.5 / meters);
     const edge = (p: Point, side: number) => {
       const t = (p.x - start.x) * dx + (p.z - start.z) * dz;
-      return [p.x - side * dz * width, T.MathUtils.lerp(a.height, b.height, (t - a.t) / (b.t - a.t)), p.z + side * dx * width];
+      const height = a.height + (b.height - a.height) * (t - a.t) / (b.t - a.t);
+      return [p.x - side * dz * width, height, p.z + side * dx * width];
     };
     for (let i = 1; i < line.length; i++) {
       const l = edge(line[i - 1], -1), r = edge(line[i - 1], 1);
@@ -41,7 +40,5 @@ export function decks(lines: Point[][], n: number, bed: Float32Array, water: Flo
       vertices.push(...l, ...r, ...u, ...u, ...r, ...v);
     }
   }
-  const geometry = new T.BufferGeometry();
-  geometry.setAttribute("position", new T.Float32BufferAttribute(vertices, 3));
-  return geometry;
+  return new Float32Array(vertices);
 }

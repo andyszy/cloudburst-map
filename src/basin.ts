@@ -95,6 +95,16 @@ export class Basin {
   }
 
   // Resample the overlapping footprint, converting depth to the new cell scale.
+  rescaleDepth(factor: number) {
+    for (let i = 0; i < this.water.length; i++) {
+      this.water[i] *= factor;
+      if (this.draining) {
+        this.trickle[i] *= factor;
+        this.retained[i] *= factor;
+      }
+    }
+  }
+
   reframe(dx: number, dy: number, ratio: number, vertical: number) {
     const n = this.size, half = (n - 1) / 2;
     const previous = this.water.slice();

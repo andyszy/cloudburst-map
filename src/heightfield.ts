@@ -1,5 +1,11 @@
 import type { PlaneGeometry } from "three";
 
+// Ease proportional changes equally in either direction, independent of refresh rate.
+export function easeRelief(current: number, target: number, seconds: number) {
+  const remaining = Math.log(current / target) * Math.exp(-4 * seconds);
+  return Math.abs(remaining) < .001 ? target : target * Math.exp(remaining);
+}
+
 // Unit-spaced XZ grid: each triangle's area-weighted normal is just
 // (left height - right height, 1, top height - bottom height).
 export function updateNormals(grid: PlaneGeometry) {
