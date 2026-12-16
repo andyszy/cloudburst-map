@@ -518,6 +518,8 @@ export async function createRelief(map: CityMap) {
       <label>Peak labels <input type="checkbox" role="switch" checked data-peaks></label>
       <label>Water labels <input type="checkbox" role="switch" checked data-water></label>
       <label>Streets <input type="checkbox" role="switch" checked data-streets></label>
+      <label>Land use <input type="checkbox" role="switch" data-land-use aria-describedby="land-use-key"></label>
+      <small id="land-use-key" hidden>Green: mapped woods. Terracotta: residential, commercial and industrial land. Not measured tree or building cover.</small>
       <label>Elevation
         <select data-units>
           <option value="m">Meters</option>
@@ -597,6 +599,30 @@ export async function createRelief(map: CityMap) {
   const waterLabels = panel.querySelector<HTMLInputElement>("[data-water]")!;
   places.onchange = peaks.onchange = waterLabels.onchange = () => { redraw = true; };
   const streets = panel.querySelector<HTMLInputElement>("[data-streets]")!;
+  const landUse = panel.querySelector<HTMLInputElement>("[data-land-use]")!;
+  const landKey = panel.querySelector<HTMLElement>("#land-use-key")!;
+  let printRevision = 0, atlasRevision = 0;
+  landUse.onchange = () => {
+    landKey.hidden = !landUse.checked;
+    if (landUse.checked) {
+      const inkLayer = map.getStyle().layers.find(layer =>
+        layer.id === "contour lines" || ("source-layer" in layer &&
+          ["water", "waterway", "road"].includes(layer["source-layer"] ?? "")));
+      map.addLayer({
+        id: "relief-land-use", type: "fill", source: "relief-streets", "source-layer": "landuse",
+        minzoom: 5,
+        filter: ["in", "class", "wood", "residential", "commercial_area", "industrial"],
+        paint: {
+          "fill-color": ["match", ["get", "class"], "wood", "#58835a", "#c46b49"],
+          "fill-opacity": .32,
+          "fill-antialias": false,
+        },
+      }, inkLayer?.id);
+    } else {
+      map.removeLayer("relief-land-use");
+    }
+    refreshPrint();
+  };
   const roadLayers = map.getStyle().layers.filter(layer =>
     layer.type !== "symbol" && "source-layer" in layer && layer["source-layer"] === "road" &&
     map.getLayoutProperty(layer.id, "visibility") !== "none");
@@ -605,13 +631,17 @@ export async function createRelief(map: CityMap) {
     for (const layer of roadLayers) {
       map.setLayoutProperty(layer.id, "visibility", streets.checked ? "visible" : "none");
     }
+    refreshPrint();
+  };
+  function refreshPrint() {
+    printRevision++;
     if (reserve) disposePatch(reserve);
     reserve = undefined;
     if (!visiting) {
       request.abort();
       void refresh();
     }
-  };
+  }
   const ink = lettering.getContext("2d")!;
   function drawNames() {
     const dpr = renderer.getPixelRatio();
@@ -805,10 +835,12 @@ export async function createRelief(map: CityMap) {
     patch.deck.dispose();
     patch.sheet.dispose();
   }
-  function usePatch(patch: Patch, wide: boolean) {
-    if (traveling && !wide && !visiting) reserve = atlas;
+  function usePatch(patch: Patch, wide: boolean, revision = printRevision) {
+    // Never recycle a travel patch printed before a settings change.
+    if (traveling && !wide && !visiting && atlasRevision === printRevision) reserve = atlas;
     else disposePatch(atlas);
     atlas = patch;
+    atlasRevision = revision;
     traveling = wide;
     pool.material.uniforms.channels.value = patch.channels;
     bridges.geometry = patch.deck;
@@ -836,6 +868,7 @@ export async function createRelief(map: CityMap) {
     const { signal } = request;
     loading = true;
     const next = desired, level = wide ? travelZoom() : desiredZoom;
+    const revision = printRevision;
     try {
       map.jumpTo({ center: next.toLngLat(), zoom: level });
       const patch = await sample(map, channelsReady, signal);
@@ -854,7 +887,7 @@ export async function createRelief(map: CityMap) {
         disposePatch(patch);
         return;
       }
-      usePatch(patch, wide);
+      usePatch(patch, wide, revision);
       if (place) {
         release();
         center = desired = patch.center;
@@ -1097,7 +1130,8 @@ export async function createRelief(map: CityMap) {
     if (!loading && !failed) {
       const distance = distanceTo(atlas, desired);
       const room = coverage(atlas, desiredZoom);
-      if (!saveAfter && !moving && (traveling || Math.abs(desiredZoom - atlas.zoom) > .22)) void refresh();
+      if (atlasRevision !== printRevision ||
+          (!saveAfter && !moving && (traveling || Math.abs(desiredZoom - atlas.zoom) > .22))) void refresh();
       else if (distance > room * (traveling ? .35 : .75) || zoom !== desiredZoom) {
         void refresh(undefined, undefined, zoom === desiredZoom && now >= warmAfter);
       } else if (!traveling && now >= warmAfter && (!reserve ||
