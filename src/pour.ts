@@ -239,10 +239,16 @@ export async function createRelief(map: CityMap) {
       <button data-street="overlay" aria-pressed="true">Overlay</button>
       <button data-street="grooves" aria-pressed="false">Grooves</button>
     </div>
-    <button data-clear>Clear</button>`;
+    <button data-sun aria-label="Dry the landscape" title="Dry the landscape">
+      <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="4.5" fill="#ffcf60"/>
+        <path d="M12 1v3m0 16v3M1 12h3m16 0h3M4.2 4.2l2.1 2.1m11.4 11.4 2.1 2.1m0-15.6-2.1 2.1M6.3 17.7l-2.1 2.1"/>
+      </svg>
+    </button>`;
   document.body.append(panel);
   const hint = panel.querySelector("p")!;
-  const clear = panel.querySelector<HTMLButtonElement>("[data-clear]")!;
+  const sunshine = panel.querySelector<HTMLButtonElement>("[data-sun]")!;
+  let drying = 0;
   let continuous = false;
   let pointer: number | null = null;
   let keyboard = false;
@@ -504,7 +510,13 @@ export async function createRelief(map: CityMap) {
     halo.visible = false;
   }
   canvas.tabIndex = 0;
-  clear.onclick = () => { release(); storm.reset(); basin.clear(); wet = true; };
+  sunshine.onclick = () => {
+    release();
+    storm.reset();
+    drying = matchMedia("(prefers-reduced-motion: reduce)").matches ? 1 : 144;
+    sunshine.classList.add("shining");
+    wet = true;
+  };
   canvas.addEventListener("pointerdown", e => {
     if (!e.isPrimary) { release(); return; }
     // Capture before OrbitControls interprets Shift-drag as rotation.
@@ -555,21 +567,37 @@ export async function createRelief(map: CityMap) {
     last = now;
     const active = (pointer !== null || keyboard) && halo.visible;
     const pouring = active && continuous;
-    if (!wet && !active && !redraw && !storm.active) {
+    if (!wet && !active && !redraw && !storm.active && !drying) {
       budget = 0;
       return;
     }
     const namesChanged = redraw;
     redraw = false;
     const { x, z } = halo.position;
-    if (pouring) wet = true;
+    if (active && drying) {
+      drying = 0;
+      sunshine.classList.remove("shining");
+      sun.intensity = 2.25;
+    }
+    if (pouring || drying) wet = true;
     const update = wet && budget >= 1 / 90;
     while (budget >= 1 / 90) {
       if (active) strength = Math.min(1, strength + 1 / (continuous ? 165 : 225));
       if (pouring) {
         basin.pour(x + half, z + half, 0.14 + 0.86 * strength);
       }
-      if (wet) basin.step();
+      if (drying) {
+        const factor = (drying - 1) / drying;
+        for (let i = 0; i < basin.water.length; i++) {
+          basin.water[i] = Math.max(0, basin.water[i] * factor - 0.003);
+        }
+        drying--;
+        sun.intensity = 2.25 + 1.5 * Math.sin(Math.PI * drying / 144);
+        if (!drying) {
+          basin.clear();
+          sunshine.classList.remove("shining");
+        }
+      } else if (wet) basin.step();
       budget -= 1 / 90;
     }
     if (update) {

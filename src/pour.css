@@ -59,10 +59,24 @@ body.pour {
 }
 .pour-panel button[aria-pressed="true"] { color: #fff; background: #14575b; }
 .pour-panel span { padding: 0 7px 0 14px; font-size: 13px; }
-.pour-panel [data-clear] {
+.pour-panel [data-sun] {
+  display: inline-grid;
+  place-items: center;
+  vertical-align: middle;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: #a55d10;
   pointer-events: auto;
   background: #fffdf3ed;
   margin-left: 4px;
+}
+.pour-panel [data-sun]:hover, .pour-panel [data-sun].shining {
+  background: #ffebac;
+  box-shadow: 0 0 26px #ffc349aa;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .shining svg { transition: transform 1.6s ease-out; transform: rotate(180deg); }
 }
 @media (max-width: 370px) {
   .pour-panel button { padding: 10px 9px; }
