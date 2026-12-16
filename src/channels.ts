@@ -56,6 +56,11 @@ export function shoreDistance(water: Float32Array, n: number) {
 }
 
 export function loadChannels(map: CityMap) {
+  map.addSource("bathymetry", { type: "vector", url: "mapbox://mapbox.mapbox-bathymetry-v2" });
+  map.addLayer({
+    id: "sample-depth", source: "bathymetry", "source-layer": "depth",
+    type: "fill", paint: { "fill-opacity": 0 },
+  });
   map.addSource(source, { type: "vector", url: "mapbox://mapbox.mapbox-streets-v8" });
   for (const layer of layers) {
     map.addLayer({
@@ -65,7 +70,7 @@ export function loadChannels(map: CityMap) {
         : { type: "line", paint: { "line-opacity": 0 } }),
     });
   }
-  return () => map.isSourceLoaded(source);
+  return () => map.isSourceLoaded(source) && map.isSourceLoaded("bathymetry");
 }
 
 // Mapbox features have lazy geometry getters. Send only plain data to the worker.
@@ -77,6 +82,8 @@ export function channelInput(map: CityMap, detailed?: GeoJSON.Feature[]) {
     .map(({ geometry, properties }) => ({ geometry, kind: String(properties?.class ?? "") }));
   return {
     lng, lat, zoom: map.getZoom(),
+    contours: map.querySourceFeatures("bathymetry", { sourceLayer: "depth", filter: [">", "min_depth", 0] })
+      .map(feature => ({ geometry: feature.geometry, depth: Number(feature.properties?.min_depth) })),
     roads: roads.map(feature => feature.geometry),
     waterway: features(detailed ?? map.querySourceFeatures(source, { sourceLayer: "waterway" })),
     water: features(map.querySourceFeatures(source, { sourceLayer: "water" })),
@@ -189,11 +196,29 @@ export function readChannels(input: ReturnType<typeof channelInput>, n: number, 
     for (let i = 0; i < mask.length; i++) mask[i] = pixels[i * 4 + 3] / 255;
     return mask;
   });
+  // Fill the bands rather than stroking polygon edges, which include tile
+  // boundaries. The deepest overlapping isobath wins, regardless of tile order.
+  ctx.clearRect(0, 0, n, n);
+  ctx.globalCompositeOperation = "lighten";
+  for (const { geometry, depth } of input.contours) {
+    ctx.beginPath();
+    if (geometry.type === "Polygon") geometry.coordinates.forEach(path);
+    else if (geometry.type === "MultiPolygon") geometry.coordinates.forEach(polygon => polygon.forEach(path));
+    else continue;
+    const band = Math.round(255 * Math.log1p(depth / 200) / Math.log1p(6000 / 200));
+    ctx.fillStyle = `rgb(${band},0,0)`;
+    ctx.fill("evenodd");
+  }
+  const bathymetry = new Float32Array(n * n);
+  if (input.contours.length) {
+    const pixels = ctx.getImageData(0, 0, n, n).data;
+    for (let i = 0; i < bathymetry.length; i++) bathymetry[i] = pixels[4*i] * pixels[4*i+3] / 65025;
+  }
   const alpha = new Uint8Array(size * size);
   if (area) {
     const pixels = ink.getImageData(0, 0, size, size).data;
     for (let i = 0; i < alpha.length; i++) alpha[i] = pixels[i * 4 + 3];
   }
   const currents = riverCurrents(reaches, bed, n, meters);
-  return { rivers, lakes, offshore: shoreDistance(lakes, n), bridges, streams: alpha, currents };
+  return { rivers, lakes, offshore: shoreDistance(lakes, n), bathymetry, bridges, streams: alpha, currents };
 }

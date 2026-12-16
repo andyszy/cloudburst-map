@@ -29,7 +29,7 @@ function readPrint(snapshot: ImageBitmap) {
 
 export function preparePatch({ features, bed, n, size, meters, falls, snapshot }: PatchInput) {
   const image = snapshot && readPrint(snapshot);
-  const { rivers, lakes, offshore, bridges, streams, currents } = readChannels(features, n, size, bed, meters);
+  const { rivers, lakes, offshore, bathymetry, bridges, streams, currents } = readChannels(features, n, size, bed, meters);
   const distance = falls ? new Float32Array(bed.length).fill(1000) : null;
   if (falls && distance) {
     for (let i = 0; i < bed.length; i++) {
@@ -42,7 +42,7 @@ export function preparePatch({ features, bed, n, size, meters, falls, snapshot }
   const head = distance && riverHead(n, lakes, bed, distance);
   const brink = distance?.map(d => Math.max(0, 1 - Math.abs(d) / 45));
   const vertices = decks(bridges, n, bed, lakes, meters);
-  return { bed, rivers, lakes, offshore, head, brink, vertices, streams, image, currents };
+  return { bed, rivers, lakes, offshore, bathymetry, head, brink, vertices, streams, image, currents };
 }
 
 export type TerrainPatch = ReturnType<typeof preparePatch>;

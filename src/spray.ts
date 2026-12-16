@@ -33,7 +33,7 @@ export function createSpray(scene: T.Scene, basin: Basin, field: T.Data3DTexture
       }`,
   }), 64);
   const drops = new T.InstancedMesh(new T.IcosahedronGeometry(1, 0),
-    new T.MeshBasicMaterial({ color: 0xe3fbff, transparent: true, opacity: .86, depthWrite: false }), 1200);
+    new T.MeshBasicMaterial({ color: 0xe2e9ec, transparent: true, opacity: .86, depthWrite: false }), 1200);
   const ribbons = new T.InstancedMesh(new T.PlaneGeometry(1, 1, 1, 12), new T.ShaderMaterial({
     side: T.DoubleSide, transparent: true, depthWrite: false, uniforms: { time },
     vertexShader: `
@@ -54,7 +54,7 @@ export function createSpray(scene: T.Scene, basin: Basin, field: T.Data3DTexture
         float t = 1.-sheet.y;
         float spray = sin(seed + sheet.x*4. + sin(t*11.-time*9.+seed));
         float alpha = (1.-smoothstep(.42,1.,t+.12*spray))*.94;
-        gl_FragColor=vec4(mix(vec3(.04,.51,.66),vec3(.83,.98,1.),.25+.5*t+.2*spray),alpha);
+        gl_FragColor=vec4(mix(vec3(.09,.20,.27),vec3(.83,.88,.91),.25+.5*t+.2*spray),alpha);
         #include <colorspace_fragment>
       }`,
   }), 4 * n);
@@ -71,7 +71,7 @@ export function createSpray(scene: T.Scene, basin: Basin, field: T.Data3DTexture
       uniform float time;
       void main() {
         float glint = sin(p.y*3.4+time*11.+sin(p.x*.8+p.z*.6));
-        gl_FragColor=vec4(mix(vec3(.035,.58,.76),vec3(.98,1.,1.),.64+.35*glint),1.);
+        gl_FragColor=vec4(mix(vec3(.10,.21,.29),vec3(.88,.92,.94),.64+.35*glint),1.);
         #include <colorspace_fragment>
       }`,
   }), 6000);

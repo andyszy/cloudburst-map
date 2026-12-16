@@ -58,7 +58,7 @@ export function fallsMaterial(time: T.IUniform<number>, half: number) {
         float veil = noise(vec2(x*.39+folds*2.,flight*7.));
         float spray = noise(vec2(x*.18,flight*29.));
         float air = smoothstep(.04,.94,t + .4*(folds-.5));
-        vec3 tint = mix(vec3(.018,.44,.46),vec3(.48,.88,.86),folds);
+        vec3 tint = mix(vec3(.08,.19,.25),vec3(.54,.65,.69),folds);
         vec3 col = mix(tint, vec3(.97,1.,.98), clamp(air*.74+veil*.44+spray*.2,0.,1.));
         float alpha = smoothstep(0.,.13,t) * (1.-smoothstep(.91,1.,t+.045*(spray-.5)));
         gl_FragColor = vec4(col,alpha);

@@ -11,7 +11,7 @@ export function paperEdge(n: number) {
   // Duplicate the water/earth boundary so the two layers never blend together.
   const position = new Float32BufferAttribute(ring.length * 12, 3);
   const color = new Float32BufferAttribute(ring.length * 12, 3);
-  const palette = [0x55d3df, 0x09618b, 0xc59152, 0x936037].map(hex => new Color(hex));
+  const palette = [0x72b8b7, 0x125778, 0xc59152, 0x936037].map(hex => new Color(hex));
   const faces: number[] = [];
   ring.forEach((i, k) => {
     const j = 4 * k;

@@ -109,7 +109,7 @@ function prepare(map: CityMap) {
     }
     if (layer.type === "symbol") map.setLayoutProperty(layer.id, "visibility", "none");
     if (layer.type === "fill" && layer["source-layer"] === "water" && layer.source !== "relief-streets") {
-      map.setPaintProperty(layer.id, "fill-color", "#50b5c4");
+      map.setPaintProperty(layer.id, "fill-color", "#589ca9");
     }
   }
   for (const id of ["road-simple copy", "bridge-simple"]) {
@@ -208,7 +208,7 @@ async function sample(map: CityMap, channelsReady: () => boolean, signal: AbortS
   const bounds = map.getBounds();
   const niagara = map.getZoom() >= 10 && bounds && bounds.getWest() < -79.066 && bounds.getEast() > -79.081 &&
     bounds.getSouth() < 43.088 && bounds.getNorth() > 43.075;
-  const { bed, rivers, lakes, offshore, streams, vertices, head, brink, image, currents } = await buildPatch({
+  const { bed, rivers, lakes, offshore, bathymetry, streams, vertices, head, brink, image, currents } = await buildPatch({
     features: channelInput(map, detailed), bed: elevations, n: atlasN, size, meters: width / span,
     falls: niagara ? { longitude, latitude } : undefined,
   }, map.getCanvas(), signal);
@@ -269,7 +269,7 @@ async function sample(map: CityMap, channelsReady: () => boolean, signal: AbortS
   }));
   const continentalLabels = labels.filter(label => label.country && label.rank <= 3).concat(summits);
   const regionalLabels = summits.concat(labels.filter(label => !label.peak && !label.country));
-  return { bed, print, scale, lakes, rivers, offshore, currents, labels, continentalLabels, regionalLabels, head, brink, deck, sheet, channels,
+  return { bed, print, scale, lakes, rivers, offshore, bathymetry, currents, labels, continentalLabels, regionalLabels, head, brink, deck, sheet, channels,
     center: mapboxgl.MercatorCoordinate.fromLngLat(map.getCenter()), zoom: map.getZoom() };
 }
 
@@ -277,6 +277,7 @@ function liquid(print: T.Texture, field: T.Data3DTexture, channels: T.Texture) {
   return new T.ShaderMaterial({
     uniforms: {
       paper: { value: print }, field: { value: field }, channels: { value: channels },
+      shallows: { value: new T.Color("#75bec0") }, depths: { value: new T.Color("#064d78") },
       time: { value: 0 }, stormLight: { value: 0 },
       waterOrigin: { value: new T.Vector2() }, waterScale: { value: 1 },
     },
@@ -284,6 +285,8 @@ function liquid(print: T.Texture, field: T.Data3DTexture, channels: T.Texture) {
     vertexShader: `
       attribute float depth;
       attribute float permanent;
+      attribute float bathymetry;
+      varying float oceanDepth;
       attribute float churn;
       varying float turbulence;
       attribute vec2 flow;
@@ -298,6 +301,7 @@ function liquid(print: T.Texture, field: T.Data3DTexture, channels: T.Texture) {
       void main(){
         st = uv; p = position; norm = normal; d = depth;
         base = permanent;
+        oceanDepth = bathymetry;
         turbulence = churn;
         current = flow;
         driftFlow = river;
@@ -305,6 +309,8 @@ function liquid(print: T.Texture, field: T.Data3DTexture, channels: T.Texture) {
       }`,
     fragmentShader: `
       uniform sampler2D paper;
+      uniform vec3 shallows, depths;
+      varying float oceanDepth;
       uniform sampler2D channels;
       uniform highp sampler3D field;
       uniform float time, stormLight;
@@ -347,10 +353,21 @@ function liquid(print: T.Texture, field: T.Data3DTexture, channels: T.Texture) {
         vec3 R = reflect(-V, N);
         float f = pow(1. - clamp(dot(N,V), 0., 1.), 3.);
         vec3 floorInk = texture2D(paper, st + .012 * N.xz * min(1., d)).rgb;
-        vec3 blue = mix(vec3(.012,.56,.57), vec3(.003,.075,.16), 1.-exp(-.65*opticalDepth));
-        vec3 water = mix(floorInk * vec3(.43,.87,.98), blue, .52 + .48 * (1.-exp(-1.7*opticalDepth)));
-        vec3 sky = mix(vec3(.95,.78,.5), vec3(.29,.72,.96), smoothstep(.0,.55,R.y));
-        water = mix(water, sky, .09 + .78 * f);
+        // Shallow rain still shows the warm print. Deeper pools absorb it
+        // faster than the broad, shore-distance gradient of mapped water.
+        float column = 1.8*d + max(.72*base,.36*stream);
+        vec3 body = mix(shallows, depths, 1.-exp(-1.35*column));
+        float offshore = smoothstep(1.4,3.,base);
+        body = mix(body, depths * vec3(.65,.54,1.), offshore);
+        float coast = smoothstep(.18,.5,base);
+        body = mix(body, vec3(.09,.56,.49), coast * .6 * exp(-1.6*column));
+        vec3 water = mix(floorInk * vec3(.31,.64,.82), body, 1.-.48*exp(-3.*column));
+        vec3 sky = mix(vec3(.78,.70,.55), vec3(.46,.55,.63), smoothstep(.0,.55,R.y));
+        water = mix(water, sky, mix(.045,.012,offshore) + .56 * f);
+        // Keep coarse ocean contours out of the Streets shoreline and rain.
+        float sea = smoothstep(.9,1.95,base);
+        water *= 1. - sea * oceanDepth * vec3(.65,.68,.48);
+        water += sea * smoothstep(.015,.14,fwidth(oceanDepth)) * vec3(.008,.019,.024);
         vec3 light = mix(vec3(-.4,.72,-.54), vec3(-.68,.48,-.36), stormLight);
         float sun = max(0.,dot(R,normalize(light)));
         float openWater = smoothstep(.65,2.,base);
@@ -358,13 +375,12 @@ function liquid(print: T.Texture, field: T.Data3DTexture, channels: T.Texture) {
         water += vec3(1.,.94,.81) * gleam * (1.-.68*openWater);
         float glint = smoothstep(.38,.84,ripple.x + .32*swell.y - .18*ripple.y);
         float surface = smoothstep(.05,.45,opticalDepth) * (1.-froth);
-        water += surface * (vec3(.016,.045,.055)*swell.x + vec3(.13,.19,.19)*glint);
-        water += vec3(.48,.87,.93) * (1.-smoothstep(.025,.095,opticalDepth)) * .24;
+        water += surface * (vec3(.014,.019,.023)*swell.x + vec3(.09,.10,.11)*glint);
         float foam = current.x;
         float head = current.y;
         float speed = smoothstep(.0001,.004,fwidth(head)) * smoothstep(.5,1.5,base);
         float wave = texture(field,vec3(q*5. + swell*.024,head*2. + time*.067)).r;
-        water += vec3(.12,.21,.24) * speed * smoothstep(.56,.93,wave);
+        water += vec3(.12,.15,.17) * speed * smoothstep(.56,.93,wave);
         if (moving > .01) {
           // Crossfade two downstream traces while each resets out of sight.
           float rapid = driftFlow.z;
@@ -374,15 +390,15 @@ function liquid(print: T.Texture, field: T.Data3DTexture, channels: T.Texture) {
           float a = texture(field,vec3(seed-travel*phase,.18)).r;
           float b = texture(field,vec3(seed-travel*fract(phase+.5),.68)).r;
           float flecks = smoothstep(.38,.82,mix(a,b,abs(2.*phase-1.)));
-          water = mix(water,vec3(.81,.99,1.),moving*(.36*flecks + rapid*(.22+.42*flecks)));
+          water = mix(water,vec3(.81,.86,.88),moving*(.36*flecks + rapid*(.22+.42*flecks)));
         }
         if (foam > .01) {
           float bubbles = .6 + .2*ripple.x + .2*swell.y;
-          water = mix(water, vec3(.8,.99,1.), smoothstep(.05,.95,foam)*bubbles);
+          water = mix(water, vec3(.82,.87,.89), smoothstep(.05,.95,foam)*bubbles);
         }
         float white = mix(.08+.5*smoothstep(.05,.88,boil.x+.38*swell.y),
                           .56+.27*boil.y, 1.-smoothstep(.55,.97,norm.y));
-        water = mix(water, vec3(.81,.98,1.), froth*white);
+        water = mix(water, vec3(.78,.83,.86), froth*white);
         gl_FragColor = vec4(water,1.);
         #include <colorspace_fragment>
       }`,
@@ -462,6 +478,8 @@ export async function createRelief(map: CityMap) {
   surface.setAttribute("churn", churn);
   const permanent = new T.BufferAttribute(new Float32Array(n * n), 1);
   surface.setAttribute("permanent", permanent);
+  const bathymetry = new T.BufferAttribute(new Float32Array(n * n), 1);
+  surface.setAttribute("bathymetry", bathymetry);
   const flow = new T.BufferAttribute(new Float32Array(n * n * 2), 2);
   surface.setAttribute("flow", flow);
   const riverFlow = new T.BufferAttribute(new Float32Array(n * n * 3), 3);
@@ -818,7 +836,9 @@ export async function createRelief(map: CityMap) {
       flow.setXY(i, foam, head);
       if (foam || (lakes[i] > .5 && head > .01 && head < .99)) falling = true;
       cuts[i] = 1.2 * river + 0.45 * lakes[i];
-      permanent.setX(i, lakes[i] * (0.45 + 2.6 * (1 - Math.exp(-read(atlas.offshore) / 6))));
+      const distance = read(atlas.offshore) / ratio;
+      bathymetry.setX(i, read(atlas.bathymetry));
+      permanent.setX(i, lakes[i] * (0.45 + 2.6 * (1 - Math.exp(-distance / 46))));
       if (permanent.getX(i) > .22 || river > .28 || vx || vz) openWater = true;
       g.attributes.uv.setXY(i, (1 + x * (size - 2) / atlasSpan) / size, 1 - (1 + y * (size - 2) / atlasSpan) / size);
     }
@@ -848,6 +868,7 @@ export async function createRelief(map: CityMap) {
     tint.needsUpdate = true;
     if (wet) basin.reframe(dx, dy, spacing, 1);
     permanent.needsUpdate = true;
+    bathymetry.needsUpdate = true;
     g.attributes.uv.needsUpdate = true;
     reliefDirty = true;
   }

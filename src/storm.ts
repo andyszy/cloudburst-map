@@ -80,7 +80,7 @@ export function createStorm(scene: T.Scene, ground: T.BufferGeometry) {
       void main(){ gl_FragColor=vec4(.10,.17,.30,opacity*(1.-smoothstep(.12,1.,length(point-center)/radius))); }`,
   }));
   const shower = new T.InstancedMesh(new T.CylinderGeometry(.095, .2, 1, 4),
-    new T.MeshBasicMaterial({ color: 0x8ddfff, transparent: true, opacity: .76, depthWrite: false }), 700);
+    new T.MeshBasicMaterial({ color: 0xb2c4d0, transparent: true, opacity: .68, depthWrite: false }), 700);
   shower.frustumCulled = false;
   const sky = new T.Mesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({
     transparent: true, depthTest: false, depthWrite: false,
@@ -137,7 +137,7 @@ export function createStorm(scene: T.Scene, ground: T.BufferGeometry) {
         vec2 d = fract(p) - (.16 + .68*vec2(hash(cell+31.),hash(cell+57.)));
         float streak = (1.-smoothstep(0.,width,abs(d.x))) * (1.-smoothstep(.02,.15,abs(d.y)));
         float fade = smoothstep(0.,.12,point.y)*(1.-smoothstep(.64,1.,point.y));
-        gl_FragColor = vec4(.13,.31,.41,streak * fade * .72);
+        gl_FragColor = vec4(.23,.29,.35,streak * fade * .72);
       }`,
   }));
   distantRain.frustumCulled = false;
