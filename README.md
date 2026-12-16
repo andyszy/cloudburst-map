@@ -25,7 +25,7 @@ Land colors adapt to the visible elevation range, from pale cream in valleys to 
 
 A quick drag coasts briefly on release. Pinch and wheel zooms have a shorter, subtler glide. Grab the map to stop it, or pause before releasing for a precise stop. Reduced motion disables both glides. Trackpad panning uses the device's own inertia.
 
-The map preloads a wider, lower-detail terrain patch for long drags. It switches to this buffer before reaching the edge of the detailed view and restores full detail when navigation settles. The URL follows the settled view, not the hidden map used for preloading.
+The map preloads a wider, lower-detail terrain patch for long drags. It switches to this buffer before reaching the edge of the detailed view. Zooming in can temporarily magnify the loaded terrain by up to 2.5 zoom levels while you navigate. The map restores full detail when navigation settles and can reuse the previous view when zooming back out. The URL follows the settled view, not the hidden map used for preloading.
 
 Vertical exaggeration adjusts continuously as you pan or zoom, easing toward the new relief over roughly a second or two. Jumping to another place or enabling reduced motion applies the scale immediately.
 
