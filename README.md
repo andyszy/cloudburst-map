@@ -31,6 +31,8 @@ Open Settings to toggle place labels, peak labels, water labels and streets inde
 
 Mapped water stays blue when the sun dries the rain. The darker blue away from shore is an artistic cue, not measured depth. Mapbox Bathymetry v2 describes ocean contours, not riverbeds at neighborhood scale. Where only stream centerlines are mapped, widths are estimated from the local DEM catchment, not surveyed banks. Between zoom 12 and 13, the app requests and caches extra zoom-13 Streets tiles so tributaries can fade gradually at wider scales.
 
+Mapped river and stream centerlines carry moving highlights even without rain. The elevation trend along each visible line estimates downstream direction; flat reaches use the line's mapped order, which can be wrong. Steep downhill sections pick up speed and whitewater on the relief surface. These effects don't add water to the rain simulation. Water polygons without centerlines retain their ordinary shimmer.
+
 Niagara uses a steady hydraulic head field between upper and lower water levels (approximately 155 m and 97 m in the DEM). This drives the surface pattern, not a prediction of discharge. The falling sheets follow simplified [Horseshoe](https://www.openstreetmap.org/way/56539663), [American](https://www.openstreetmap.org/way/217355188) and [Bridal Veil](https://www.openstreetmap.org/way/162157664) outlines © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright). The grid cannot resolve every island or the talus below American Falls. Bridge decks use mapped road spans and estimated bank heights, not surveyed clearances.
 
 The compass follows the tilt and rotation of the relief. Drag it horizontally or use its arrow keys to rotate. Click it to face north.

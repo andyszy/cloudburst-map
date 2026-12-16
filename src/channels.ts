@@ -1,4 +1,5 @@
 import type { Map as CityMap } from "mapbox-gl";
+import { riverCurrents } from "./currents";
 
 const source = "relief-streets";
 const layers = ["waterway", "water"];
@@ -70,6 +71,7 @@ export function loadChannels(map: CityMap) {
 // Draw into cell-centred masks in the same flat projection sampled by the DEM.
 export function readChannels(map: CityMap, n: number, size: number, bed: Float32Array, meters: number, detailed?: GeoJSON.Feature[]) {
   const bridges: { x: number; z: number }[][] = [];
+  const reaches: { x: number; z: number }[][] = [];
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = n;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
@@ -96,11 +98,13 @@ export function readChannels(map: CityMap, n: number, size: number, bed: Float32
       else ctx.lineTo(x, y);
     }
   };
-  const drawStream = (points: number[][], river: boolean) => {
+  const drawStream = (points: number[][], kind: unknown) => {
+    const river = kind === "river";
+    const line = points.map(project);
+    if (river || kind === "stream") reaches.push(line);
     area ??= catchment(bed, n);
-    let a = project(points[0]);
-    for (let k = 1; k < points.length; k++) {
-      const b = project(points[k]);
+    for (let k = 1; k < line.length; k++) {
+      const a = line[k - 1], b = line[k];
       const steps = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 2);
       for (let s = 0; s < steps; s++) {
         const dx = (b.x - a.x) / steps, dz = (b.z - a.z) / steps;
@@ -122,7 +126,6 @@ export function readChannels(map: CityMap, n: number, size: number, bed: Float32
         ink.lineTo(1+(x+dx)/scale, 1+(z+dz)/scale);
         ink.stroke();
       }
-      a = b;
     }
   };
   for (const feature of map.querySourceFeatures(source, { sourceLayer: "road", filter: ["==", "structure", "bridge"] })) {
@@ -140,8 +143,8 @@ export function readChannels(map: CityMap, n: number, size: number, bed: Float32
       if (props?.structure === "tunnel" || props?.structure === "bridge") continue;
       const g = feature.geometry;
       if (layer === "waterway") {
-        if (g.type === "LineString") drawStream(g.coordinates, props?.class === "river");
-        if (g.type === "MultiLineString") for (const line of g.coordinates) drawStream(line, props?.class === "river");
+        if (g.type === "LineString") drawStream(g.coordinates, props?.class);
+        if (g.type === "MultiLineString") for (const line of g.coordinates) drawStream(line, props?.class);
       }
       ctx.beginPath();
       if (g.type === "LineString") path(g.coordinates);
@@ -162,5 +165,6 @@ export function readChannels(map: CityMap, n: number, size: number, bed: Float32
     for (let i = 0; i < mask.length; i++) mask[i] = pixels[i * 4 + 3] / 255;
     return mask;
   });
-  return { rivers, lakes, offshore: shoreDistance(lakes, n), bridges, streams };
+  const currents = riverCurrents(reaches, bed, n, meters);
+  return { rivers, lakes, offshore: shoreDistance(lakes, n), bridges, streams, currents };
 }
