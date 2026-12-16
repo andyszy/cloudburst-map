@@ -11,9 +11,11 @@ Onion Map is an urban topographic map that emphasizes contours, peaks, paths, an
 
 The default view is Honolulu at `#13.59/21.25993/-157.79696`. Existing Mapbox hash URLs continue to work. Location access is opt-in through the standard geolocate control.
 
+Add `?experiment=rain` to opt into the terrain-flow spike. Press and hold the map (or use **Drop at center**) to sample Mapbox Terrain DEM elevations and animate deterministic steepest-slope drainage trails. This is an approximate surface-terrain visualization, not a flood or stormwater model.
+
 ## Commands
 
-- `npm test` runs the contour logic tests.
+- `npm test` runs the contour and downhill-flow logic tests.
 - `npm run build` type-checks and creates the production build in `dist/`.
 - `npm run preview` serves the production build locally.
 

@@ -23,6 +23,8 @@ const DEFAULT_ZOOM = 13.59;
 const CONTOUR_LAYER = "contour";
 const CONTOUR_LINE_LAYER = "contour lines";
 const CONTOUR_LABEL_LAYER = "contour-label";
+const rainExperimentEnabled =
+  new URLSearchParams(window.location.search).get("experiment") === "rain";
 
 const peakLayerNames = ["peaks-overpass", "peaks-mapbox"];
 const layerOptions: LayerOption[] = [
@@ -114,12 +116,26 @@ const controls = createControls({
 
 let lastContourKey = "";
 
-map.on("load", () => {
+map.on("load", async () => {
   for (const option of layerOptions) {
     setLayerVisibility(option.layerIds, option.defaultVisible);
   }
   refreshContourDisplay();
   hideStatus();
+
+  if (rainExperimentEnabled) {
+    try {
+      const { enableRainExperiment } = await import("./rain");
+      await enableRainExperiment(map);
+    } catch (error) {
+      showStatus(
+        error instanceof Error
+          ? error.message
+          : "The rain experiment could not start.",
+        true,
+      );
+    }
+  }
 });
 
 map.on("idle", refreshContourDisplay);
@@ -190,6 +206,10 @@ function setLayerVisibility(layerIds: readonly string[], visible: boolean): void
 }
 
 function handlePeakClick(event: MapMouseEvent): void {
+  if (rainExperimentEnabled) {
+    return;
+  }
+
   const availablePeakLayers = peakLayerNames.filter((layerId) => map.getLayer(layerId));
   if (availablePeakLayers.length === 0) {
     return;
