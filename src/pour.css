@@ -87,7 +87,8 @@ body.pour::before {
   outline: 2px solid #14575b;
   outline-offset: 2px;
 }
-.pour #map { overflow: visible; background: transparent; }
+/* The fixed map is a stacking context; its visible controls must sit above the rain canvas. */
+.pour #map { z-index: 6; overflow: visible; background: transparent; }
 .pour .mapboxgl-canvas-container { visibility: hidden; }
 .pour .mapboxgl-ctrl-bottom-left, .pour .mapboxgl-ctrl-bottom-right {
   position: fixed;

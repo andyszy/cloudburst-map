@@ -142,12 +142,28 @@ async function start() {
         : "Couldn’t find your location. Try again or use search.";
     }, { timeout: 10000 });
   };
+  map.addControl(search, "top-left");
+  const input = document.querySelector<HTMLInputElement>(".mapboxgl-ctrl-geocoder--input")!;
+  // Some mobile keyboards insert text without the keydown Mapbox debounces for 200 ms.
+  let pendingSearch: number | undefined;
+  function cancelSearch() {
+    window.clearTimeout(pendingSearch);
+  }
+  function suggest(event: Event) {
+    cancelSearch();
+    if (event instanceof InputEvent && (event.isComposing || event.inputType === "insertFromPaste")) return;
+    pendingSearch = window.setTimeout(() => search.setInput(input.value, true), 300);
+  }
+  input.addEventListener("input", suggest);
+  input.addEventListener("compositionend", suggest);
+  input.addEventListener("blur", cancelSearch);
+  search.on("loading", cancelSearch);
+  search.on("clear", cancelSearch);
   search.on("result", ({ result }) => {
     search.clear();
-    document.querySelector<HTMLInputElement>(".mapboxgl-ctrl-geocoder--input")?.blur();
+    input.blur();
     void visit(result.center);
   });
-  map.addControl(search, "top-left");
   document.querySelector<HTMLElement>(".destinations")!.hidden = false;
   status.hidden = true;
   document.body.classList.remove("loading");
